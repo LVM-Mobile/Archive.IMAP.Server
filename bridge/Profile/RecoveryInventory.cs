@@ -6,7 +6,9 @@ namespace Olk15.Profile;
 
 internal sealed class RecoveryInventory
 {
-    public int Version => 6;
+    public int Version => NestedTrial == null ? 6 : 7;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Counts? NestedTrial { get; private init; }
     public long Records { get; private init; }
     public long CatalogUnownedBlocks { get; private init; }
     public long CatalogUnownedSources { get; private init; }
@@ -52,7 +54,7 @@ internal sealed class RecoveryInventory
             counts.Increment(result.StructureReason ?? "Unclassified");
     }
 
-    internal static RecoveryInventory Scan(string root, string catalog, long? account, CancellationToken token, bool progress)
+    internal static RecoveryInventory Scan(string root, string catalog, long? account, CancellationToken token, bool progress, bool nestedTrial = false)
     {
         var summary = ProfileCatalog.Probe(catalog, token);
         var selected = account.HasValue ? summary.Accounts.Single(a => a.AccountId == account) : summary.Accounts.Single();
@@ -61,6 +63,7 @@ internal sealed class RecoveryInventory
         var (duplicates, unowned) = ProfileCatalog.InventoryCounts(catalog, id, token);
         var report = new RecoveryInventory
         {
+            NestedTrial = nestedTrial ? new() : null,
             Records = selected.Messages,
             CatalogUnownedBlocks = summary.UnlinkedToMail,
             CatalogUnownedSources = unowned,
@@ -95,6 +98,7 @@ internal sealed class RecoveryInventory
     {
         NativeSizeEvidence.RequireTotal(NativeSizeShadow.GetValueOrDefault("NeedsIndependentEvidence"));
         long missing = NativeOutcomes.GetValueOrDefault("NoSource");
+        NestedTrial?.RequireTotal(SourceUnsupported.GetValueOrDefault("Native/NestedMessage"));
         SourceUnsupported.RequireTotal(NativeOutcomes.GetValueOrDefault("UnsupportedStructure"));
         NoSourceUnsupported.RequireTotal(NoSourceOutcomes.GetValueOrDefault("UnsupportedStructure"));
         CalendarFallbackUnsupported.RequireTotal(MissingFileCalendarOutcomes.GetValueOrDefault("UnsupportedStructure"));
@@ -110,6 +114,11 @@ internal sealed class RecoveryInventory
         RecoveryAttempts.Increment("Source");
         var result = LiveFiles.Recover(root, record, true, out _, audit: new ResourceAudit(this));
         RecordStructure(SourceUnsupported, result);
+        if (NestedTrial != null && result.StructureReason == "Native/NestedMessage")
+        {
+            token.ThrowIfCancellationRequested();
+            NestedTrial.Increment(LiveFiles.EvaluateNested(root, record, result.Revision, token));
+        }
         if (result.FailureDetail is { } detail) NativePartFailures.Increment(detail);
         string outcome = result.Issue == RecoveryIssue.None ? "Eligible" : result.Issue.ToString();
         if (result.Issue == RecoveryIssue.None)

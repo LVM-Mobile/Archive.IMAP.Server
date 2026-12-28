@@ -10,7 +10,7 @@ internal static class InventoryCommand
         if (!OperatingSystem.IsMacOS() || (live ? args.Length != 3 : args.Length > 2) ||
             (args.Length > 1 && (!long.TryParse(args[^1], out var id) || id < 1)))
         {
-            Console.Error.WriteLine("macOS: --inventory-test-data [ACCOUNT_ID] | --inventory-live DATA_ROOT ACCOUNT_ID");
+            Console.Error.WriteLine("macOS: --inventory-test-data [ACCOUNT_ID] | --inventory-nested-test-data [ACCOUNT_ID] | --inventory-live DATA_ROOT ACCOUNT_ID");
             return 2;
         }
         long? account = args.Length > 1 ? long.Parse(args[^1]) : null;
@@ -25,7 +25,7 @@ internal static class InventoryCommand
             if (live) Console.Error.WriteLine("Capturing the SQLite catalog...");
             using var snapshot = live ? await MacCatalogCapture.CreateAsync(source, stop.Token) : null;
             if (live) Console.Error.WriteLine("Indexing attachment headers and scanning messages...");
-            var report = RecoveryInventory.Scan(root, snapshot?.DatabasePath ?? source, account, stop.Token, live);
+            var report = RecoveryInventory.Scan(root, snapshot?.DatabasePath ?? source, account, stop.Token, live, args[0] == "--inventory-nested-test-data");
             Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
             // Preserve aggregate evidence while preventing use as a complete diagnostic report.
             return report.StructureReasonsComplete ? 0 : 2;

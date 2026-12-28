@@ -127,7 +127,7 @@ public static partial class ProfileRecovery
 
     internal static RecoveryResult Recover(string dataRoot, ProfileRecord record, bool allowReconstruction,
         string? expectedRevision, CancellationToken token, Func<string,FileStream> open, bool live = false,
-        Func<AttachmentIndex>? onMissingAttachment = null, ResourceAudit? audit = null)
+        Func<AttachmentIndex>? onMissingAttachment = null, ResourceAudit? audit = null, bool nestedTrial = false)
     {
         token.ThrowIfCancellationRequested();
         var result = new RecoveryResult(RecoveryIssue.None);
@@ -213,8 +213,9 @@ public static partial class ProfileRecovery
             if (message.Headers.Contains("DKIM-Signature") || IsProtected(message.Body!))
                 throw new Rejected(RecoveryIssue.ProtectedContent);
 
+            if (nestedTrial && !native) throw new Rejected(RecoveryIssue.Changed);
             if (native)
-                return RecoverNative(source, message, record, result, allowReconstruction, audit);
+                return RecoverNative(source, message, record, result, allowReconstruction, audit, nestedTrial);
 
             if (detached.Count > 0) audit?.ObserveDetachedBody(message.Body!);
             var embedded = Inspect(message);

@@ -83,8 +83,9 @@ class InventoryTests(unittest.TestCase):
         self.db.close()
         return self.scan(*args, fail=fail)
 
-    def scan(self, *args, fail=False):
-        result = subprocess.run(["dotnet", bridge, "--inventory-test-data", *args], cwd=self.root,
+    def scan(self, *args, fail=False, nested=False):
+        command = "--inventory-nested-test-data" if nested else "--inventory-test-data"
+        result = subprocess.run(["dotnet", bridge, command, *args], cwd=self.root,
                                 env=dict(os.environ, OLK15_TEST_ROOT=str(self.root)), capture_output=True, timeout=60)
         for marker in (b"secret", b"private body", str(self.root).encode(), b".olk15Message"):
             self.assertNotIn(marker, result.stdout + result.stderr)
@@ -385,6 +386,51 @@ class InventoryTests(unittest.TestCase):
         report = self.scan("1")
         self.assertFalse(report["SourceUnsupported"])
         self.assertEqual(report["NativeSizeShadow"], {"Blocked/UnsupportedStructure": 1})
+
+    def test_nested_message_trial(self):
+        f = self.native_source()
+        prefix = f.read_bytes().split(b"--outer\rContent-Type: application", 1)[0]
+        wrapper = (b"--outer\rContent-Type: message/rfc822\rContent-ID: <wrapper@test>\rContent-Disposition: attachment; filename=secret.eml\r\r"
+                   b"Message-ID: <child@secret.test>\rDate: Tue, 1 Jan 2019 00:00:00 +0000\r"
+                   b"Content-Type: multipart/mixed; boundary=child\r\r"
+                   b"--child\rContent-Type: text/html\r\rprivate body\r"
+                   b"--child\rContent-Type: image/png\rContent-ID: <photo@test>\r"
+                   b"Content-Transfer-Encoding: base64\r\rYWJj\r--child--\r")
+        good = prefix + wrapper + b"--outer--\r"
+        for data, reason in [
+            (good, "Candidate"),
+            # Preserve the 40-byte binary header, whose magic also contains CR.
+            (good[:40] + good[40:].replace(b"\r", b"\r\n"), "Candidate"),
+            (good.replace(b"Message-ID: <child@secret.test>\r", b""), "IdentityMismatch"),
+            (good.replace(b"image/png", b"image/png\rContent-Disposition: inline; size=6"), "DeclaredLarger"),
+            (good.replace(b"image/png", b"image/png\rContent-Disposition: inline; size=2"), "DeclaredSmaller"),
+            (good.replace(b"A=20B", b"A=ZZB"), "QuotedPrintable"),
+            (good.replace(b"attachment;", b"inline;"), "Nested/Placement"),
+            (good.replace(b"--child--", b""), "Nested/Framing"),
+            (good.replace(b"YWJj", b"!!!!"), "InvalidBase64"),
+            (good.replace(b"private body", b'<img src="cid:gone@test">'), "InlineReference"),
+            (good.replace(b"<b>A B</b>", b'<img src="cid:photo@test">'), "InlineReference"),
+            (good.replace(b"<b>A B</b>", b'<a href="cid:wrapper@test">mail</a>'), "InlineReference"),
+            (good.replace(b"Content-Type: text/html", b"Content-Type: text/html\rContent-ID: <wrapper@test>", 1), "Ambiguous"),
+            (good.replace(b"image/png", b"application/pkcs7-mime"), "ProtectedContent"),
+            (good.replace(b"Message-ID: <child", b"DKIM-Signature: secret\rMessage-ID: <child"), "ProtectedContent"),
+            (good.replace(b"Content-ID: <photo@test>", b"Content-ID: <photo@test>\rContent-ID: <dup@test>"),
+             "Nested/DuplicateHeader"),
+            (good.replace(b"child@secret.test", b"5@test"), "IdentityMismatch"),
+            (good.replace(b"--outer--", wrapper.replace(b"wrapper@test", b"two@test") + b"--outer--"), "Nested/Placement"),
+        ]:
+            with self.subTest(reason=reason):
+                f.write_bytes(data)
+                baseline = self.scan("1")
+                self.assertEqual(baseline["SourceUnsupported"], {"Native/NestedMessage": 1})
+                self.assertNotIn("NestedTrial", baseline)
+                trial = self.scan("1", nested=True)
+                self.assertEqual(trial.pop("Version"), 7)
+                label = "Candidate" if reason == "Candidate" else "Blocked/" + reason
+                self.assertEqual(trial.pop("NestedTrial"), {label: 1})
+                self.assertEqual(baseline.pop("Version"), 6)
+                self.assertEqual(baseline, trial)
+                self.assertEqual(f.read_bytes(), data)
 
     def test_native_missing_image(self):
         f = self.native_source()

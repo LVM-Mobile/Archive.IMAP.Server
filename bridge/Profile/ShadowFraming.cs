@@ -7,7 +7,7 @@ namespace Olk15.Profile;
 // the payload between two delimiters contains every byte.
 internal static class ShadowFraming
 {
-    internal static bool Matches(Multipart root, ReadOnlySpan<byte> wire)
+    internal static bool Matches(Multipart root, ReadOnlySpan<byte> wire, bool includeMessages = false)
     {
         var markers = new HashSet<string>(StringComparer.Ordinal);
         var expected = new Queue<string>();
@@ -22,6 +22,8 @@ internal static class ShadowFraming
             {
                 if (expected.Count >= 8192) return false;
                 expected.Enqueue(start);
+                if (includeMessages && child is MessagePart { Message.Body: Multipart body } &&
+                    !Collect(body, depth + 1)) return false;
                 if (child is Multipart nested && !Collect(nested, depth + 1)) return false;
             }
             expected.Enqueue(end);

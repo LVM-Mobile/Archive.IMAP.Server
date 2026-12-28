@@ -15,7 +15,7 @@ if (args is ["--rollback-retries", var database, var previous, var backup])
     }
 }
 
-if (args is ["--inventory-test-data" or "--inventory-live", ..])
+if (args is ["--inventory-test-data" or "--inventory-nested-test-data" or "--inventory-live", ..])
     return await InventoryCommand.RunAsync(args);
 
 if (OperatingSystem.IsMacOS() && args is ["--check-test-recovery"])

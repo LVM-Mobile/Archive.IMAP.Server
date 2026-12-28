@@ -150,6 +150,26 @@ file under `.local/` to retain the aggregate JSON report.
   names are hypotheses from reverse engineering. Numeric buckets describe
   observed encodings and never override the catalog or prove completeness.
 
+#### Offline attached-email trial
+
+Run the optional nested-message trial on the same static test tree.
+
+```sh
+OLK15_TEST_ROOT="../Olk15-TestData" dotnet .local/inventory-build/Bridge.dll --inventory-nested-test-data
+```
+
+Append an account ID if needed. This command produces a version 7 report
+with a `NestedTrial` map. Ordinary offline and live inventories remain at
+version 6. Only rows whose first failure was `Native/NestedMessage` enter
+the trial. The trial does not open a ledger, deliver a message or export MIME.
+
+Each row contributes one outcome. `Candidate` requires two consistent reads
+and successful revalidation of the proposed wire bytes. `Blocked/...`
+identifies the next failed check. `Changed` indicates inconsistent evidence.
+The sum equals `SourceUnsupported["Native/NestedMessage"]` or zero if absent.
+A candidate still requires independent confirmation. See the
+[trial limits and results](docs/UnsupportedStructureRecoveryPlan.md#offline-attached-email-trial).
+
 #### Unsupported MIME diagnostics
 
 Inventory version 6 retains the version 5 breakdown and reports one fixed reason per final `UnsupportedStructure`

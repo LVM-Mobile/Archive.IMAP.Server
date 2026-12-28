@@ -8,7 +8,7 @@ namespace Olk15.Profile;
 public static partial class ProfileRecovery
 {
     private static RecoveryResult RecoverNative(Olk15Item source, MimeMessage message,
-        ProfileRecord record, RecoveryResult result, bool reconstruct, ResourceAudit? audit)
+        ProfileRecord record, RecoveryResult result, bool reconstruct, ResourceAudit? audit, bool nestedTrial)
     {
         if (message.Date == DateTimeOffset.MinValue || message.Headers.Count(h => h.Id == HeaderId.MessageId) != 1)
             throw new Rejected(RecoveryIssue.IdentityMismatch);
@@ -16,7 +16,8 @@ public static partial class ProfileRecovery
         int resources;
         try
         {
-            original = InspectNative(message.Body!, audit: audit).ToArray();
+            if (nestedTrial) ValidateNestedTree(message, source.MimePayload.Span, record);
+            original = InspectNative(message.Body!, audit: audit, nestedTrial: nestedTrial).ToArray();
             ValidateResources(message.Body!);
             resources = original.Count(p => p.Resource);
             if (!original.Any(p => !p.Resource)) throw Unsupported("Native/NoBody");
@@ -47,12 +48,13 @@ public static partial class ProfileRecovery
             wire = NativeMime.Wire(source);
             result.Reconstructed = true;
         }
-        if (result.Reconstructed || wire.Span.IndexOf("\r\r"u8) >= 0)
+        if (nestedTrial || result.Reconstructed || wire.Span.IndexOf("\r\r"u8) >= 0)
         {
             using var check = MimePayloadParser.Parse(MimePayloadParser.CreateParser(wire, wire));
+            if (nestedTrial) ValidateNestedTree(check, wire.Span, record);
             ValidateResources(check.Body!);
             if (check.MessageId != message.MessageId || check.Date != message.Date || check.Subject != message.Subject ||
-                !original.SequenceEqual(InspectNative(check.Body!)))
+                !original.SequenceEqual(InspectNative(check.Body!, nestedTrial: nestedTrial)))
                 throw new Rejected(RecoveryIssue.Changed);
         }
         result.EmbeddedParts = resources;
@@ -64,7 +66,7 @@ public static partial class ProfileRecovery
     private readonly record struct NativeLeaf(bool Resource, string Type, string? Name, string? Id, string Hash);
 
     private static IEnumerable<NativeLeaf> InspectNative(MimeEntity entity, bool root = false,
-        ResourceAudit? audit = null)
+        ResourceAudit? audit = null, bool nestedTrial = false)
     {
         if (IsProtected(entity)) throw new Rejected(RecoveryIssue.ProtectedContent);
         if (entity is Multipart multi)
@@ -79,8 +81,22 @@ public static partial class ProfileRecovery
             foreach (var child in multi)
             {
                 bool isRoot = related && (start == null ? child == multi[0] : child.ContentId == start);
-                foreach (var leaf in InspectNative(child, isRoot, audit)) yield return leaf;
+                foreach (var leaf in InspectNative(child, isRoot, audit, nestedTrial)) yield return leaf;
             }
+            yield break;
+        }
+        if (nestedTrial && entity is MessagePart attached)
+        {
+            // ValidateNestedTree has proved this is a direct child of the outer
+            // mixed container. Its own resources count only inside that message.
+            var inner = attached.Message!;
+            ValidateResources(inner.Body!);
+            var leaves = InspectNative(inner.Body!).ToArray();
+            if (!leaves.Any(p => !p.Resource)) throw Unsupported("Nested/NoBody");
+            var signature = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                new { inner.MessageId, inner.Date, inner.Subject, Leaves = leaves });
+            yield return new NativeLeaf(true, "message/rfc822", attached.ContentDisposition?.FileName,
+                attached.ContentId, Convert.ToHexString(SHA256.HashData(signature)));
             yield break;
         }
         if (entity is not MimePart part) throw Unsupported("Native/" + EntityKind(entity));

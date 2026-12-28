@@ -11,7 +11,7 @@ internal sealed class ResourceAudit(RecoveryInventory report)
 
     // MimeKit may normalize duplicate parameters or treat an unreadable size
     // as absent. Cross-check a narrow decimal syntax for statistics only.
-    private static bool ClearDeclaration(MimePart part, long? declared)
+    internal static bool ClearDeclaration(MimeEntity part, long? declared)
     {
         bool seen = false, disposition = false;
         foreach (var header in part.Headers)

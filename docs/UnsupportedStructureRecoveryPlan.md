@@ -2,6 +2,55 @@
 
 P0 inventory diagnostics implemented · 25 December 2026
 
+## Offline attached-email trial
+
+29 December 2026 · P1 pilot · No IMAP publication
+
+The available production v3 report lacks reason counts. The partial static
+fixture contained three final unsupported native records, all nested messages,
+and no final unsupported cache or calendar records. This is the only observed
+subtype on that fixture. It does not establish the distribution of the 3,547
+historical failures.
+
+The [optional inventory command](../README.md#offline-attached-email-trial)
+tries exactly one explicit message/rfc822 attachment after the first child
+of a multipart/mixed root. The source must have unambiguous ownership and
+pass ordinary native checks. A nested message remains one attachment. It
+keeps its own MIME body, local CID scope, date and distinct Message-ID.
+The wrapper can have an unreferenced Content-ID. The trial rejects another
+attached email, conflicting headers, signed or encrypted material, unresolved
+references, unverified transfer encodings and incomplete nested delimiters.
+The full tree shares the existing parser limits. Only CR-only to CRLF
+conversion is allowed. No missing headers or bodies are synthesized.
+
+The ordinary decision is finalized first. The trial uses its revision,
+reparses proposed bytes, then repeats the read and compares file stamps
+and output hashes. Only the aggregate second result leaves the trial.
+The primary outcome remains UnsupportedStructure even for a Candidate.
+No live reclassification or retry migration is triggered.
+
+| Static fixture, 80,085 rows | Records |
+| --- | ---: |
+| Native/NestedMessage evaluated | 3 |
+| Declared size exceeds decoded length | 2 |
+| Missing attached Message-ID | 1 |
+| Candidates or newly delivered messages | 0 |
+
+The paired replay against 61ab9d9 matched all 256 successful output hashes
+and every common aggregate field. The 26 inventory tests, 133 standalone
+reader tests, generated retry integration and .NET recovery checks passed.
+The pilot has no delivery path, so there is no measured FETCH gain.
+
+Generated controls include CR-only and CRLF envelopes, exact output bytes,
+a changed revision, ambiguous ownership, cross-message references, malformed
+transfer data, duplicate IDs, size mismatches and protected siblings. The
+standalone strict reader must continue to reject nested bodies without
+returning MIME or a digest. Do not combine this pilot with size tolerance
+or identity relaxation. Before selecting the next rule, obtain a current
+reason-level inventory from the target account and rank the observed cohorts.
+
+## Original baseline
+
 **First decision.** Measure which checks reject messages before adding format support. Start with the cache path because it accounts for 72.8% of the historical cases. Keep normal delivery and quarantine unchanged during diagnosis.
 
 ## Baseline and counting rules
@@ -31,7 +80,7 @@ Count the two disjoint failure groups once each. Keep missing-file calendar fall
 
 Preserve the first HTML error even if parsing continues. An unresolved valid CID remains MissingPart. Distinguish Base64, quoted-printable and other encodings with a fixed vocabulary when relevant. Native multipart/mixed, alternative and related are already supported. The stricter detached path cannot rebuild all of these. In particular, Inspect already requires a text body or a mixed body beginning with text. A multipart root plus detached files can fail there or at the mixed-ownership check before the later reconstruction guard. Record the observed failure site and a separate bounded body-shape counter for this cohort. Never infer zero demand from a downstream guard alone. No-source inventory filters preview-only and missing bodies before VerifyCache.
 
-**Exit test.** Replay baseline and instrumented builds on identical generated trees, then an authorized frozen snapshot with isolated state. Compare all existing counters except schema version, per-record issue and successful output digest locally. For the same policy and controlled clock compare flags, attempts and deadlines. Run P0 from a separate inventory build. Do not install that binary over the active bridge. RetryLedger.RetryPrefix includes ModuleVersionId, so even a diagnostic rebuild can make unrelated quarantines due. Report build-triggered invalidation separately on a disposable ledger. Keep sensitive comparisons local. Publish only reconciled aggregate distributions and the fraction of cases reaching each path.
+**Exit test.** Replay baseline and instrumented builds on identical generated trees, then an authorized frozen snapshot with isolated state. Compare all existing counters except schema version, per-record issue and successful output digest locally. For the same policy and controlled clock compare flags, attempts and deadlines. Run P0 from a separate inventory build. Do not install that binary over the active bridge. The old baseline keyed failures by ModuleVersionId. The current reader uses versioned recovery classes. Report build-triggered invalidation separately on a disposable ledger. Keep sensitive comparisons local. Publish only reconciled aggregate distributions and the fraction of cases reaching each path.
 
 ### P0 implementation review
 
@@ -56,7 +105,7 @@ Rank by observed count, verified coverage and implementation risk. Skip absent r
 1. **Unnamed explicit cache attachment.** First pilot if frequent. Require explicit attachment disposition, unambiguous ownership and block identity, no CID, strict Base64, valid count, current size rules and an otherwise supported leaf. Preserve the absent name. Never infer a name from a path. Require a second parse to confirm attachment disposition, absent name, decoded length and SHA-256.
 2. **Encoded bodies or attachments.** Separate text body quoted-printable from binary attachments. Validate escape syntax, soft breaks and line endings before decoding. Compare byte identity through serialization and reject lossy normalization. Retain all size and resource limits.
 3. **Multipart body with detached attachments.** Preserve the entire proven body tree as the first child of mixed. Require a deterministic order, disjoint part identities and exact attachment count. Reject uncertain ownership, conflicting CIDs or uncertain placement.
-4. **Nested messages.** Defer until recursive ownership, independent CID scopes, nested boundary checks, combined depth, part and byte budgets and protected-content checks are tested. Do not flatten attached mail.
+4. **Nested messages.** The offline pilot covers one direct attachment. Deeper recursion, multiple attached emails and live delivery remain deferred. Do not flatten attached mail.
 
 Keep ambiguous inline resources, absent bodies, malformed references, parser limits and protected content excluded. Do not fetch external resources. Reuse identity, safe path, revision, partial-download and protection checks. No fallback from invalid native mail to cache. Preserve cached reconstruction labels. Verify the envelope, body, MIME tree, part order, disposition, names, CIDs and decoded hashes after serialization and on a second independent read. A stable hash alone cannot establish completeness.
 

@@ -83,6 +83,32 @@ internal sealed class LiveFiles
         return result;
     }
 
+    // Only the offline inventory calls this. Keep candidate MIME inside the
+    // comparison and expose a single fixed outcome, never a deliverable message.
+    internal static string EvaluateNested(string root, ProfileRecord record, string? revision, CancellationToken token)
+    {
+        if (revision == null) return "Changed";
+        FileStamp[]? first = null;
+        string? digest = null;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            token.ThrowIfCancellationRequested();
+            var group = new LiveFiles();
+            var result = ProfileRecovery.Recover(root, record, true, revision, token, group.Read,
+                live: true, nestedTrial: true);
+            if (result.Issue != RecoveryIssue.None)
+                return "Blocked/" + (result.StructureReason ?? result.FailureDetail ?? result.Issue.ToString());
+            var files = new CacheStamp(group).RelativeTo(root);
+            if (result.Mime.IsEmpty || result.Mime.Length > 64 << 20 || result.Revision != revision ||
+                result.OutputSha256 == null || !FileStamp.Matches(root, files) ||
+                first != null && (!first.SequenceEqual(files) || digest != result.OutputSha256))
+                return "Changed";
+            first = files;
+            digest = result.OutputSha256;
+        }
+        return "Candidate";
+    }
+
     internal static FileStamp Stamp(string root, string path)
     {
         return ToStamp(root, path, ReadStat(path));
