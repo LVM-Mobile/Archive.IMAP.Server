@@ -29,6 +29,7 @@ type binding struct {
 type item struct {
 	// Shared by sessions pinned to this generation. Never retain the payload.
 	resolved *atomic.Pointer[binding]
+	issue    *recoveryMarker
 	State    string
 	UID      imap.UID
 	Arrived  int64
@@ -38,6 +39,8 @@ type item struct {
 	Folder   string
 }
 type index struct {
+	Issues         map[imap.UID]string
+	IssuesRevision int64
 	Version        int
 	Validity       uint32
 	Next           imap.UID
@@ -91,10 +94,15 @@ func (idx *index) partition() {
 		if m.State == "unresolved" {
 			m.resolved = new(atomic.Pointer[binding])
 		}
+		if idx.Issues != nil || idx.FailureDetails {
+			m.issue = new(recoveryMarker)
+			m.setIssue(idx.Issues[m.UID])
+		}
 		box := idx.folders[m.Folder]
 		box.Items = append(box.Items, m)
 	}
 	idx.Items = nil
+	idx.Issues = nil
 }
 
 // One outbound connection from the Mac. Serialize requests, never persist payloads.
@@ -398,6 +406,23 @@ func (r *remote) indexLocked() (result *index, err error) {
 		}
 		r.progress = true
 	}
+	if idx.IssuesRevision > 0 {
+		// The relay pins this optional frame to the last descriptor response.
+		// A stale or malformed diagnostic must never override a UID binding.
+		idx.Issues = nil
+		data, issueErr := r.exchangeLocked(0, 7, 16<<20)
+		var frame struct {
+			Validity       uint32
+			IssuesRevision int64
+			Issues         map[imap.UID]string
+		}
+		if issueErr == nil && json.Unmarshal(data, &frame) == nil &&
+			frame.Validity == idx.Validity && frame.IssuesRevision == idx.IssuesRevision {
+			idx.Issues = frame.Issues
+		} else {
+			log.Print("reader stage=issues unavailable")
+		}
+	}
 	idx.partition()
 	if idx.Conditional {
 		r.cached = &idx
@@ -473,7 +498,13 @@ type recoveryFailure struct {
 
 func (e recoveryFailure) Error() string { return recoveryReasons[e.issue] }
 
-func (r *remote) Payload(validity uint32, m item) ([]byte, error) {
+func (r *remote) Payload(validity uint32, m item) (payload []byte, failure error) {
+	// Hash verification runs outside the relay lock. Keep concurrent results
+	// for this UID in request order without blocking other UIDs or SEARCH.
+	if m.issue != nil {
+		m.issue.fetch.Lock()
+		defer m.issue.fetch.Unlock()
+	}
 	r.mu.Lock()
 	// Back-to-back short FETCH calls must not starve the periodic probe.
 	if r.progress && r.conn != nil {
@@ -487,6 +518,13 @@ func (r *remote) Payload(validity uint32, m item) ([]byte, error) {
 	}
 	frame, err := r.exchangeLocked(validity, m.UID, limit+sha256.Size)
 	r.mu.Unlock()
+	defer func() {
+		if reason, ok := failure.(recoveryFailure); ok {
+			m.setIssue(reason.issue)
+		} else if failure == nil {
+			m.setIssue("")
+		}
+	}()
 	if detail, ok := err.(failureDetails); ok {
 		return nil, detail.report(m)
 	}

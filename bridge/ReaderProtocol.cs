@@ -11,6 +11,7 @@ internal interface ILiveMailbox : IMailbox
     string Diagnostics();
     string Status();
     void Schedule(uint? foregroundUid);
+    ReadOnlyMemory<byte> IssueFrame { get; }
     ReadOnlyMemory<byte> FailureFrame { get; }
     ReadOnlyMemory<byte> FailureDetails { get; }
 }
@@ -21,6 +22,10 @@ internal sealed record Descriptor(uint Uid, long Arrived, long Sent, string Dige
 }
 internal sealed record Generation(uint Validity, uint Next, Descriptor[] Items)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? IssuesRevision { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Dictionary<uint, string>? Issues { get; init; }
     public int Version => 2;
     public bool Conditional => true;
     public bool FailureDetails { get; init; }

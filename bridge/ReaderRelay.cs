@@ -67,6 +67,7 @@ internal static class ReaderRelay
             Console.Error.WriteLine("Reader connected. Keep this process running.");
             // IndexAsync returns the same immutable buffer until a generation changes.
             byte[]? sentIndex = null;
+            ReadOnlyMemory<byte> sentIssues = default;
             byte[] unchanged = [1];
             // Distinguish protocol 2 from the legacy one-byte ping reply.
             byte[] ready = [0x82];
@@ -105,6 +106,12 @@ internal static class ReaderRelay
                 {
                     response = mailbox is ILiveMailbox { Degraded: true } ? degraded : ready;
                 }
+                else if (validity == 0 && uid == 7 && mailbox is ILiveMailbox)
+                {
+                    // Pin the response to this connection's last index even
+                    // if a heartbeat has since advanced the mailbox.
+                    response = sentIssues;
+                }
                 else if (validity == 0 && uid == 5 && mailbox is ILiveMailbox diagnostics)
                 {
                     response = System.Text.Encoding.ASCII.GetBytes(diagnostics.Diagnostics());
@@ -128,6 +135,7 @@ internal static class ReaderRelay
                     var current = await mailbox.IndexAsync();
                     response = uid == 1 && ReferenceEquals(sentIndex,current) ? unchanged : current;
                     sentIndex = current;
+                    if (mailbox is ILiveMailbox source) sentIssues = source.IssueFrame;
                 }
                 else
                 {

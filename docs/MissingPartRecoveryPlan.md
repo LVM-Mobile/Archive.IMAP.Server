@@ -1,5 +1,8 @@
 # OLK15 MissingPart recovery plan
 
+See the [29 December implementation and review handoff](KimiReview.md) for
+the candidate changes, measured coverage and open acceptance checks.
+
 Inventory diagnostics implemented · 25 December 2026
 
 **Goal** — Recover complete messages rejected solely because an attachment size estimate differs from its payload. Keep unresolved mail unavailable for normal FETCH. Never modify Outlook files or rewrite size headers.
@@ -14,7 +17,7 @@ The [performance baseline](ReaderPerformancePlan.md) classified 1,325 records by
 
 [Inventory version 4](../README.md#resource-size-diagnostics) reports first part failures, resource size buckets and later validation failures. The standalone reader also exposes a failure label and verify counts. Kimi contributed the bucket implementation and reviewed the initial diff. Its review identified missing direct tests for strict native recovery. The regression suite now checks both mismatch directions, failure precedence and withheld MIME and digest with inventory disabled.
 
-The current shadow pass stops before wire construction. It neither looks up authoritative evidence nor accepts mismatched bytes. Independent evidence, nested framing verification, private snapshot replay, performance measurements and production rollout remain open. No recovery rate has been measured.
+The current shadow pass stops before wire construction. It neither looks up authoritative evidence nor accepts mismatched bytes. The offline filter checks delimiter order and the local partial snapshot has been replayed. Independent evidence, performance measurements and production rollout remain open. No recovery rate has been measured.
 
 ## 1. Measure without changing delivery
 

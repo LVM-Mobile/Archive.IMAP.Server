@@ -15,10 +15,11 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
     private readonly string policy = $"verification-v1/native={rebuild}/cache={verifiedCache}";
     private sealed record CatalogRow(ProfileRecord Record, string Hash, LiveFiles.FileStamp[] Files);
     private sealed record FetchRecord(CatalogRow Row, Entry Entry, bool Deferred = false);
-    private sealed record View(byte[] Index, Dictionary<uint, FetchRecord> Records);
+    private sealed record View(byte[] Index, Dictionary<uint, FetchRecord> Records, byte[] Issues);
+    public ReadOnlyMemory<byte> IssueFrame => current?.Issues ?? [];
     private readonly AttachmentDiscovery discovery = new(Path.GetDirectoryName(catalog)!, ledger.InventoryPath);
     private View? current;
-    private sealed record Batch(List<CatalogRow> Rows, Func<Batch>? Continue = null);
+    private sealed record Batch(List<CatalogRow> Rows, Func<Batch>? Continue = null, HashSet<long>? Checked = null);
     private Task<Batch>? refresh;
     private long expires;
     private bool requested;
@@ -59,7 +60,7 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
                 Console.Error.WriteLine($"Startup catalog matched={records.Count} restored={saved.Rows.Length}");
                 if (records.Count == saved.Rows.Length)
                 {
-                    current = new(Encode(saved.Generation), records);
+                    current = ledger.Republish(saved, null, value => CreateView(value, records));
                     var failed = ledger.FailedRecords();
                     refresh = Task.Run(() => Prepare(rows, saved, [], failed));
                 }
@@ -67,7 +68,7 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
             if (current == null)
             {
                 var batch = Prepare(rows, saved, [], ledger.FailedRecords());
-                current = Publish(batch.Rows, saved);
+                current = Publish(batch, saved);
                 expires = Environment.TickCount64 + 300_000;
                 if (batch.Continue is { } next) refresh = Task.Run(next);
             }
@@ -81,7 +82,7 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
                 {
                     refresh = null;
                     var batch = await completed;
-                    current = Publish(batch.Rows, ledger.ReadPublished() ?? throw new InvalidDataException("Missing snapshot."));
+                    current = Publish(batch, ledger.ReadPublished() ?? throw new InvalidDataException("Missing snapshot."));
                     Validated();
                     expires = requested ? 0 : Environment.TickCount64 + 300_000;
                     if (batch.Continue is { } next && !requested) refresh = Task.Run(next);
@@ -152,14 +153,16 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
             var pinned = PinFiles(first, prior, invalid);
             return new(pinned, () =>
             {
-                var recheck = PinFiles(pinned.Where(r => failed.Contains(r.Record.RecordId)).ToList(), [], [])
+                var recheck = PinFiles(pinned.Where(r => failed.Contains(r.Record.RecordId) &&
+                        !invalid.Contains(r.Record.RecordId) && prior.TryGetValue(r.Record.RecordId, out var old) &&
+                        MatchesCatalog(old, r)).ToList(), [], [])
                     .ToDictionary(r => r.Record.RecordId);
                 var updated = pinned.Select(r => recheck.GetValueOrDefault(r.Record.RecordId, r));
-                return new([..updated, ..PinFiles(older, [], [])]);
+                return new([..updated, ..PinFiles(older, [], [])], Checked: failed);
             });
         }
         invalid.UnionWith(failed);
-        return new(PinFiles(rows, prior, invalid));
+        return new(PinFiles(rows, prior, invalid), Checked: failed);
     }
 
     private List<CatalogRow> PinFiles(List<CatalogRow> rows,
@@ -214,8 +217,9 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
         (record.NativeSources == 1 || verifiedCache && record.PartiallyDownloaded == false &&
             record.HasAttachments != null && record.SentUnixSeconds != null);
 
-    private View Publish(List<CatalogRow> rows, PublishedMailbox? saved)
+    private View Publish(Batch batch, PublishedMailbox? saved)
     {
+        var rows = batch.Rows;
         var prior = saved?.Rows.ToDictionary(item => item.RecordId) ?? [];
         List<FetchRecord> next = [];
         int reused = 0, deferred = 0;
@@ -261,19 +265,42 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
         if (next.Count == deferred) throw new EmptyMailboxException();
         // Validate and build the view inside the rollback boundary, publish only after commit.
         View? candidate = null;
-        ledger.Publish(next.Select(item => item.Entry), policy, value =>
+        void BuildView(Generation value)
         {
             var records = new Dictionary<uint, FetchRecord>();
             for (int i = 0; i < next.Count; i++)
                 records.Add(value.Items[i].Uid, next[i]);
-            candidate = new(Encode(value), records);
-        });
+            candidate = CreateView(value, records);
+        }
+        // Compare with the latest committed bindings, including FETCH during
+        // preparation. Generation descriptors are in UID order on restore.
+        bool Same(FetchRecord item, PublishedEntry old)
+        {
+            var evidence = item.Entry.Validation!;
+            return item.Entry with { Validation = old.Validation } == old.AsEntry() &&
+                evidence with { Files = old.Validation.Files } == old.Validation &&
+                evidence.Files.SequenceEqual(old.Validation.Files);
+        }
+        if (saved?.Policy == policy && saved.Rows.Length == next.Count &&
+            next.All(item => prior.TryGetValue(item.Entry.RecordId, out var old) && Same(item, old)))
+        {
+            var records = next.ToDictionary(item => prior[item.Entry.RecordId].Descriptor.Uid);
+            candidate = ledger.Republish(saved, batch.Checked, value => CreateView(value, records));
+        }
+        else
+            ledger.Publish(next.Select(item => item.Entry), policy, BuildView, batch.Checked);
         changed.Clear();
         Console.Error.WriteLine($"Metadata rows={rows.Count} eligible={next.Count} reused={reused} deferred={deferred} reconstructed=0");
         return candidate!;
     }
 
-    private static byte[] Encode(Generation generation)
+    private View CreateView(Generation value, Dictionary<uint, FetchRecord> records)
+    {
+        var (index, issues) = Encode(value, generation + 1);
+        return new(index, records, issues);
+    }
+
+    internal static (byte[] Index, byte[] Issues) Encode(Generation generation, long revision)
     {
         var ordered = generation with { FailureDetails = true, HealthV1 = true, Items = generation.Items.OrderBy(item => item.Uid).ToArray() };
         if (ordered.Validity == 0 || ordered.Next == 0 || ordered.Items.Length == 0)
@@ -286,9 +313,22 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
                 throw new InvalidDataException("Invalid mailbox descriptor.");
             last = item.Uid;
         }
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(ordered);
-        if (bytes.Length > 32*1024*1024) throw new InvalidDataException("Index too large.");
-        return bytes;
+        const int limit = 32 << 20;
+        // Never displace descriptors, even when the revision alone would
+        // take a previously valid index over the wire limit.
+        if (generation.Issues is { Count: > 0 } issues)
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(ordered with { IssuesRevision = revision });
+            if (bytes.Length <= limit)
+            {
+                var frame = JsonSerializer.SerializeToUtf8Bytes(new { generation.Validity, IssuesRevision = revision, Issues = issues });
+                if (frame.Length <= 16 << 20) return (bytes, frame);
+            }
+            Console.Error.WriteLine("stage=issues omitted=limit");
+        }
+        var descriptors = JsonSerializer.SerializeToUtf8Bytes(ordered);
+        if (descriptors.Length > limit) throw new InvalidDataException("Index too large.");
+        return (descriptors, []);
     }
 
     private ReadOnlyMemory<byte> Stale()
@@ -336,10 +376,10 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
     public string Status() => ledger.RetryStats(Now) +
         $" recovering={(worker == null ? 0 : 1)} draining={draining.Count} retries={retries} recovered={recovered} cache_hits={cacheHits} failures={failures}";
 
-    // A rebuild can change the parser even when catalog and file evidence are identical.
+    // Version the recovery rules independently of compiler output.
     private string Key(FetchRecord item, string issue)
     {
-        var key = $"{ledger.RetryPrefix(policy)}{item.Row.Hash}/{item.Entry.Revision}";
+        var key = $"{Ledger.RetryPrefix(policy, issue)}{item.Row.Hash}/{item.Entry.Revision}";
         // Never start more filesystem calls after a timed-out read.
         if (issue == "Timeout" || item.Entry.Validation is not { Relocated: true } validation) return key;
         var evidence = validation.Files.Select(stamp => stamp.Current(root));
@@ -484,7 +524,7 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
         ReadOnlyMemory<byte> Failed(string issue)
         {
             failures++;
-            var failure = ledger.Fail(uid, Key(item, issue), issue, Now);
+            var failure = ledger.Fail(uid, Key(item, issue), issue, Now, result.FailureDetail);
             Report(uid, item, issue, failure, elapsed: elapsed);
             return default;
         }

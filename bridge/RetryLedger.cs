@@ -29,7 +29,13 @@ internal sealed partial class Ledger
         cmd.CommandText = """
             CREATE TABLE IF NOT EXISTS retries(uid INTEGER PRIMARY KEY, fingerprint TEXT, issue TEXT,
               attempts INTEGER, first_at INTEGER, last_at INTEGER, next_at INTEGER);
-            CREATE INDEX IF NOT EXISTS retries_due ON retries(next_at,uid) WHERE next_at IS NOT NULL
+            CREATE INDEX IF NOT EXISTS retries_due ON retries(next_at,uid) WHERE next_at IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS retry_checks(uid INTEGER PRIMARY KEY, checked_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS retry_reasons(uid INTEGER PRIMARY KEY, reason TEXT NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS retry_cleanup AFTER DELETE ON retries BEGIN
+                DELETE FROM retry_checks WHERE uid=old.uid;
+                DELETE FROM retry_reasons WHERE uid=old.uid;
+            END
             """;
         cmd.ExecuteNonQuery();
     }
@@ -44,17 +50,27 @@ internal sealed partial class Ledger
             rows.IsDBNull(3) ? null : rows.GetInt64(3)) : null;
     }
 
-    internal RetryFailure Fail(uint uid, string fingerprint, string issue, long now)
+    internal RetryFailure Fail(uint uid, string fingerprint, string issue, long now, string? detail)
     {
         using var tx = db.BeginTransaction();
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "SELECT fingerprint,attempts,issue FROM retries WHERE uid=$uid";
+        string? reason = issue == "MissingPart" ? detail switch
+        {
+            "DeclaredLarger" or "DeclaredSmaller" or "InlineReference" or "AttachmentCount" => detail,
+            _ => "Dependency"
+        } : null;
+        cmd.CommandText = """
+            SELECT fingerprint,attempts,issue,reason FROM retries
+            LEFT JOIN retry_reasons USING(uid) WHERE uid=$uid
+            """;
         cmd.Parameters.AddWithValue("$uid", (long)uid);
         int attempts = 1;
         using (var rows = cmd.ExecuteReader())
         {
-            if (rows.Read()) attempts = rows.GetString(0) == fingerprint && rows.GetString(2) == issue ? checked(rows.GetInt32(1) + 1) : 1;
+            if (rows.Read() && rows.GetString(0) == fingerprint && rows.GetString(2) == issue &&
+                (rows.IsDBNull(3) || rows.GetString(3) == reason))
+                attempts = checked(rows.GetInt32(1) + 1);
         }
         int[] delays = issue switch
         {
@@ -64,6 +80,10 @@ internal sealed partial class Ledger
             "Timeout" => timeout,
             _ => []
         };
+        // Confirm a deterministic size failure once. Continue periodic probes
+        // at the configured ceiling in case an unpinned dependency appears.
+        if (attempts >= 2 && reason is "DeclaredLarger" or "DeclaredSmaller")
+            delays = [missing[^1]];
         long? nextAt = delays.Length == 0 ? null : now + Math.Max(1,
             (delays[Math.Min(attempts, delays.Length) - 1] * RandomNumberGenerator.GetInt32(80, 121) + 50) / 100);
         cmd.CommandText = """
@@ -78,6 +98,10 @@ internal sealed partial class Ledger
         cmd.Parameters.AddWithValue("$attempts", attempts);
         cmd.Parameters.AddWithValue("$now", now);
         cmd.Parameters.AddWithValue("$next", (object?)nextAt ?? DBNull.Value);
+        cmd.ExecuteNonQuery();
+        cmd.CommandText = reason == null ? "DELETE FROM retry_reasons WHERE uid=$uid" :
+            "INSERT OR REPLACE INTO retry_reasons VALUES($uid,$reason)";
+        if (reason != null) cmd.Parameters.AddWithValue("$reason", reason);
         cmd.ExecuteNonQuery();
         tx.Commit();
         return new(fingerprint, issue, attempts, nextAt);
@@ -101,20 +125,79 @@ internal sealed partial class Ledger
         cmd.ExecuteNonQuery();
     }
 
+    internal Dictionary<uint, string> RecoveryIssues(Microsoft.Data.Sqlite.SqliteTransaction? tx = null)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT uid,issue FROM retries";
+        using var rows = cmd.ExecuteReader();
+        Dictionary<uint, string> issues = [];
+        while (rows.Read()) issues.Add(checked((uint)rows.GetInt64(0)), rows.GetString(1));
+        return issues;
+    }
+
+    // Durable oldest-first rotation. Reserve a separate slice for due work
+    // so a backlog of immediate retries cannot starve quarantined records.
     internal HashSet<long> FailedRecords()
     {
         using var cmd = db.CreateCommand();
-        cmd.CommandText = "SELECT i.record FROM retries r JOIN items i ON i.uid=r.uid WHERE i.active=1";
+        cmd.CommandText = """
+            WITH candidates AS (
+                SELECT i.record, r.uid, r.next_at, CASE WHEN coalesce(c.checked_at,r.first_at*1000)>$ms
+                    THEN -1 ELSE coalesce(c.checked_at,r.first_at*1000) END AS checked_at FROM retries r
+                JOIN items i ON i.uid=r.uid AND i.active=1
+                LEFT JOIN retry_checks c ON c.uid=r.uid
+            ), sweep AS (
+                SELECT record FROM candidates
+                WHERE (SELECT count(*) FROM candidates)<=1100 OR checked_at<=$ms-1350000
+                    OR uid NOT IN (SELECT uid FROM retry_checks)
+                ORDER BY checked_at,uid LIMIT 1100
+            ), due AS (
+                SELECT record FROM candidates WHERE next_at<=$now ORDER BY next_at,uid LIMIT 100
+            )
+            SELECT record FROM sweep UNION SELECT record FROM due
+            """;
+        var now = DateTimeOffset.UtcNow;
+        cmd.Parameters.AddWithValue("$now", now.ToUnixTimeSeconds());
+        cmd.Parameters.AddWithValue("$ms", now.ToUnixTimeMilliseconds());
         using var rows = cmd.ExecuteReader();
         HashSet<long> ids = [];
         while (rows.Read()) ids.Add(rows.GetInt64(0));
+        rows.Close();
+        cmd.CommandText = """
+            SELECT count(*) FROM retries r LEFT JOIN retry_checks c USING(uid)
+            WHERE coalesce(c.checked_at,r.first_at*1000) NOT BETWEEN $ms-1800000 AND $ms
+            """;
+        Console.Error.WriteLine($"stage=retry-sweep selected={ids.Count} overdue={cmd.ExecuteScalar()}");
         return ids;
     }
 
-    internal string RetryPrefix(string policy) => $"{typeof(Mailbox).Module.ModuleVersionId}/{policy}/";
+    private void MarkChecked(Microsoft.Data.Sqlite.SqliteTransaction tx, HashSet<long>? records)
+    {
+        if (records == null || records.Count == 0) return;
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT OR REPLACE INTO retry_checks
+            SELECT i.uid,$now FROM items i JOIN retries r ON r.uid=i.uid
+            WHERE i.active=1 AND i.record IN (SELECT value FROM json_each($records))
+            """;
+        cmd.Parameters.AddWithValue("$records", System.Text.Json.JsonSerializer.Serialize(records));
+        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        cmd.ExecuteNonQuery();
+    }
+
+    private static readonly string[] RuleIssues = ["MissingPart", "UnsupportedStructure"];
+    internal static string RetryPrefix(string policy, string issue) =>
+        (issue switch
+        {
+            "MissingPart" => "part-v1",
+            "UnsupportedStructure" => "structure-v1",
+            _ => "general-v1"
+        }) + "/" + policy + "/";
 
     // Run inside publication so a crash cannot strand a repaired message behind an old UID.
-    private void ReconcileRetries(Microsoft.Data.Sqlite.SqliteTransaction tx, string policy)
+    private void ReconcileRetries(Microsoft.Data.Sqlite.SqliteTransaction tx)
     {
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
@@ -124,11 +207,37 @@ internal sealed partial class Ledger
               JOIN items old ON old.uid=r.uid AND old.active=0
               JOIN items current ON current.record=old.record AND current.active=1;
             DELETE FROM retries WHERE NOT EXISTS(SELECT 1 FROM items WHERE uid=retries.uid AND active=1);
-            UPDATE retries SET next_at=0 WHERE fingerprint<>'' AND instr(fingerprint,$prefix)<>1;
             """;
         cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        cmd.Parameters.AddWithValue("$prefix", RetryPrefix(policy));
         cmd.ExecuteNonQuery();
+    }
+
+    // Conversion and view validation share one rollback boundary.
+    private void UpgradeRetries(Microsoft.Data.Sqlite.SqliteTransaction tx, string policy)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        // The former build GUID did not identify a rule. Preserve the suffix,
+        // deadline and attempts on compatible upgrades. Changed has no key.
+        cmd.CommandText = """
+            UPDATE retries SET fingerprint=$prefix || substr(fingerprint,38+length($policy))
+            WHERE substr(fingerprint,37,1)='/' AND substr(fingerprint,1,36) GLOB
+            '????????-????-????-????-????????????' AND substr(fingerprint,38,length($policy))=$policy
+            AND CASE WHEN issue IN ('MissingPart','UnsupportedStructure') THEN issue ELSE '' END=$issue;
+            UPDATE retries SET next_at=min(coalesce(next_at,$due+uid%300),$due+uid%300)
+            WHERE fingerprint<>'' AND instr(fingerprint,$prefix)<>1
+            AND CASE WHEN issue IN ('MissingPart','UnsupportedStructure') THEN issue ELSE '' END=$issue;
+            """;
+        cmd.Parameters.AddWithValue("$policy", policy + "/");
+        cmd.Parameters.AddWithValue("$due", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        foreach (var issue in RuleIssues.Append(""))
+        {
+            cmd.Parameters.AddWithValue("$prefix", RetryPrefix(policy, issue));
+            cmd.Parameters.AddWithValue("$issue", issue);
+            cmd.ExecuteNonQuery();
+            cmd.Parameters.RemoveAt("$issue");
+            cmd.Parameters.RemoveAt("$prefix");
+        }
     }
 
     internal uint? DueRetry(long now)

@@ -113,7 +113,19 @@ internal sealed partial class Ledger : IDisposable
         return new(policy, new(Validity, next, items), entries.ToArray());
     }
 
-    public Generation Publish(IEnumerable<Entry> rows, string? policy = null, Action<Generation>? validate = null)
+    // The RPC owner has just read this snapshot. No other writer can bind
+    // a UID between ReadPublished and this transaction.
+    internal T Republish<T>(PublishedMailbox saved, HashSet<long>? checkedRecords, Func<Generation, T> validate)
+    {
+        using var tx = db.BeginTransaction();
+        UpgradeRetries(tx, saved.Policy);
+        MarkChecked(tx, checkedRecords);
+        var result = validate(saved.Generation with { Issues = RecoveryIssues(tx) });
+        tx.Commit();
+        return result;
+    }
+
+    public Generation Publish(IEnumerable<Entry> rows, string? policy = null, Action<Generation>? validate = null, HashSet<long>? checkedRecords = null)
     {
         using var tx = db.BeginTransaction();
         using var cmd = db.CreateCommand();
@@ -186,8 +198,14 @@ internal sealed partial class Ledger : IDisposable
         cmd.Parameters.AddWithValue("$policy", (object?)policy ?? DBNull.Value);
         uint next = checked((uint)(long)cmd.ExecuteScalar()!);
         var generation = new Generation(Validity, next, entries.ToArray());
+        if (policy != null)
+        {
+            ReconcileRetries(tx);
+            UpgradeRetries(tx, policy);
+            MarkChecked(tx, checkedRecords);
+            generation = generation with { Issues = RecoveryIssues(tx) };
+        }
         validate?.Invoke(generation);
-        if (policy != null) ReconcileRetries(tx, policy);
         tx.Commit();
         return generation;
     }

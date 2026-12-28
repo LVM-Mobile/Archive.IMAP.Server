@@ -1,5 +1,8 @@
 # OLK15 reader performance and recovery plan
 
+See the [29 December implementation and review handoff](KimiReview.md) for
+the candidate changes, measured coverage and open acceptance checks.
+
 Draft for review · 23 December 2026 · Baseline `f2564d7`
 
 **Goal** — Reduce repeated recovery work and keep foreground IMAP operations responsive while protecting message integrity. Start with failure classification and retry scheduling. Measure each change separately before increasing concurrency.
@@ -38,7 +41,7 @@ The private export and detailed measurements stay outside version control. Use s
 
 Work in `bridge/Profile/NativeRecovery.cs`, `HtmlResources.cs`, `CacheRecovery.cs`, `bridge/Mailbox.cs` and `bridge/RetryLedger.cs`.
 
-- [ ] Retain the compatible MissingPart response while recording an internal reason for declared-size mismatch, absent inline reference, attachment-count mismatch or missing dependency. Distinguish inaccessible storage and timeouts. Record counts and sizes only.
+- [x] Retain the compatible MissingPart response while recording an internal reason for declared-size mismatch, absent inline reference, attachment-count mismatch or missing dependency. Distinguish inaccessible storage and timeouts. Record counts and sizes only.
 - [ ] Confirm repeatable failures once against unchanged evidence. Then wait for dependency or recovery-rule changes, a manual retry or a bounded periodic recheck. Keep transient I/O backoff and jitter. Preserve a path to recovery when the original path was absent.
 - [ ] Replace build-wide ModuleVersionId invalidation with explicit rule versions by recovery class. Preserve existing deadlines and attempt history on compatible upgrades. Spread legacy fingerprint migration over time. Do not equate Changed with a recovery-rule upgrade.
 
@@ -48,7 +51,7 @@ Work in `bridge/Profile/NativeRecovery.cs`, `HtmlResources.cs`, `CacheRecovery.c
 
 Work in `Mailbox.Prepare`, `PinFiles`, `LiveFiles` and `AttachmentDiscovery`.
 
-- [ ] Replace unconditional invalidation of all failed rows with a deduplicated set of new, changed, due and explicitly invalidated records. Publish new arrivals before older backfill.
+- [x] Replace unconditional invalidation of all failed rows with a deduplicated set of new, changed, due and explicitly invalidated records. Publish new arrivals before older backfill.
 - [ ] Maintain a rotating, fair sweep for missed events and relocated files. Persist the cursor or resume fairly after restart. Start with a proposed 30-minute maximum recheck interval under normal storage conditions. Report overdue coverage.
 - [ ] Share a bounded I/O budget across metadata, discovery and retries. Reserve foreground capacity. Pause extra background work under sustained storage pressure. Retain fetch-time checks before and after reading.
 

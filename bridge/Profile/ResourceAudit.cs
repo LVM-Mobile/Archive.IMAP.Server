@@ -82,6 +82,9 @@ internal sealed class ResourceAudit(RecoveryInventory report)
 
     internal void Finish(string? blocker)
     {
+        // This inventory has no independent reference provider. Account for
+        // every qualifying message without exporting identifiers or hashes.
+        if (blocker == null && inScope) report.NativeSizeEvidence.Increment("NoReferenceProvider");
         report.NativeSizeShadow.Increment(blocker != null ? "Blocked/" + blocker :
             inScope ? "NeedsIndependentEvidence" : "OutsideScope");
     }

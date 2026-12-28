@@ -35,7 +35,8 @@ public static partial class ProfileRecovery
         // Never allow an inventory-only observation to reach wire construction.
         if (audit?.FirstMismatch is { } mismatch)
         {
-            audit.Finish(message.Body is Multipart ? null : "NotMultipart");
+            audit.Finish(message.Body is not Multipart multi ? "NotMultipart" :
+                ShadowFraming.Matches(multi, source.MimePayload.Span) ? null : "MultipartFraming");
             throw new Rejected(RecoveryIssue.MissingPart, mismatch);
         }
 

@@ -391,6 +391,18 @@ class InventoryTests(unittest.TestCase):
         f.write_bytes(f.read_bytes().replace(b"<b>A B</b>", b'<img src="cid:missing@test">'))
         self.assertEqual(self.invoke("1")["NativeOutcomes"], {"MissingPart": 1})
 
+    def test_native_cid_is_decoded_once_and_scoped(self):
+        f = self.native_source()
+        data = f.read_bytes().replace(b"application/octet-stream", b"image/png\rContent-ID: <image@test>")
+        data = data.replace(b"<b>A B</b>", b'<img src="cid:image%40test">')
+        for ref, expected in [(b"image%40test", "Eligible"), (b"image%2540test", "MissingPart"),
+                              (b"IMAGE%40test", "MissingPart")]:
+            f.write_bytes(data.replace(b"image%40test", ref))
+            self.assertEqual(self.scan("1")["NativeOutcomes"], {expected: 1})
+        # A nested related group cannot borrow an image outside its scope.
+        f.write_bytes(data.replace(b"multipart/alternative", b"multipart/related"))
+        self.assertEqual(self.scan("1")["NativeOutcomes"], {"MissingPart": 1})
+
     def test_size_shadow_never_promotes_or_double_counts(self):
         f = self.native_source()
         data = f.read_bytes()
@@ -404,7 +416,7 @@ class InventoryTests(unittest.TestCase):
         ]:
             f.write_bytes(data.replace(b"size=3", f"size={size}".encode()))
             report = self.scan("1")
-            self.assertEqual(report["Version"], 5)
+            self.assertEqual(report["Version"], 6)
             self.assertEqual(report["NativeOutcomes"], {"MissingPart" if shadow else "Eligible": 1})
             self.assertEqual(report["NativePartFailures"], {reason: 1} if shadow else {})
             self.assertEqual(report["NativeSizeShadow"], {shadow: 1} if shadow else {})
@@ -428,6 +440,23 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(report["NativeOutcomes"], {"MissingPart": 1})
         self.assertEqual(report["NativePartFailures"], {"DeclaredLarger": 1})
         self.assertEqual(report["NativeSizeShadow"], {"Blocked/InlineReference": 1})
+
+    def test_size_shadow_requires_nested_delimiters_and_independent_bytes(self):
+        f = self.native_source()
+        # A complete six-byte part with its last quartet removed still has
+        # valid Base64 and both closing boundaries.
+        data = f.read_bytes().replace(b"size=3", b"size=6")
+        f.write_bytes(data)
+        report = self.scan("1")
+        self.assertEqual(report["NativeSizeEvidence"], {"NoReferenceProvider": 1})
+        self.assertEqual(report["NativeOutcomes"], {"MissingPart": 1})
+        for altered in (data.replace(b"--inner--", b""),
+                        data.replace(b"--inner--", b"--inner--\r--inner--")):
+            f.write_bytes(altered)
+            report = self.scan("1")
+            self.assertEqual(report["NativeOutcomes"], {"MissingPart": 1})
+            self.assertEqual(report["NativeSizeShadow"], {"Blocked/MultipartFraming": 1})
+            self.assertEqual(report["NativeSizeEvidence"], {})
 
     def test_strict_native_size_precedence(self):
         f = self.native_source()

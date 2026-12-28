@@ -6,7 +6,7 @@ namespace Olk15.Profile;
 
 internal sealed class RecoveryInventory
 {
-    public int Version => 5;
+    public int Version => 6;
     public long Records { get; private init; }
     public long CatalogUnownedBlocks { get; private init; }
     public long CatalogUnownedSources { get; private init; }
@@ -22,6 +22,7 @@ internal sealed class RecoveryInventory
     public Counts NativePartFailures { get; } = new();
     public Counts CachePartFailures { get; } = new();
     public Counts NativeResourceSizes { get; } = new();
+    public Counts NativeSizeEvidence { get; } = new();
     public Counts NativeSizeShadow { get; } = new();
     public Counts NativeOutcomes { get; } = new();
     public Counts NoSourceOutcomes { get; } = new();
@@ -92,6 +93,7 @@ internal sealed class RecoveryInventory
 
     private void Reconcile()
     {
+        NativeSizeEvidence.RequireTotal(NativeSizeShadow.GetValueOrDefault("NeedsIndependentEvidence"));
         long missing = NativeOutcomes.GetValueOrDefault("NoSource");
         SourceUnsupported.RequireTotal(NativeOutcomes.GetValueOrDefault("UnsupportedStructure"));
         NoSourceUnsupported.RequireTotal(NoSourceOutcomes.GetValueOrDefault("UnsupportedStructure"));

@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-from test_fast_processing import bridge, here, populate, request
+from test_fast_processing import bridge, here, issues, populate, request
 
 
 def stats(conn):
@@ -65,7 +65,26 @@ def run():
                     assert "message_id=25@secret.test attempts=5 next_retry=20" in log
                     assert "from@secret.test" not in log
 
+                    # Native size mismatch gets a single normal confirmation.
+                    size_uid = uid(7)
+                    assert not request(conn, validity, size_uid)
+                    assert meta.execute("SELECT reason FROM retry_reasons WHERE uid=?", (size_uid,)).fetchone() == ("DeclaredLarger",)
+                    meta.execute("UPDATE retries SET next_at=0 WHERE uid=?", (size_uid,))
+                    meta.commit()
+                    assert not request(conn, validity, size_uid)
+                    reason, count, due, last = failure(size_uid)
+                    assert reason == "MissingPart" and count == 2 and 86400*.8 <= due-last <= 86400*1.2
+                    stable = failure(size_uid)
+
+                meta.execute("""UPDATE retries SET fingerprint='11111111-2222-3333-4444-555555555555' ||
+                                substr(fingerprint,instr(fingerprint,'/')) WHERE uid=?""", (bad,))
+                meta.commit()
                 with bridge(root) as (conn, index):
+                    assert failure(size_uid) == stable
+                    markers = issues(conn, index)
+                    assert markers[str(bad)] == initial[0]
+                    assert markers[str(missing)] == "MissingPart"
+                    assert str(good) not in markers
                     assert not request(conn, validity, bad)
                     assert failure(bad) == initial and stats(conn)["cache_hits"] == 1
                     # Simulate a due transient failure on a now readable message.
@@ -78,6 +97,22 @@ def run():
                         time.sleep(.25)
                     assert stats(conn)["recovered"] == 1
                     assert request(conn, validity, good)
+                # A changed structure rule must not requeue unrelated size
+                # failures or erase their confirmation history.
+                other = uid(12)
+                meta.execute("""INSERT INTO retries VALUES(?, 'structure-v0/old',
+                                'UnsupportedStructure', 3, 1, 1, NULL)""", (other,))
+                meta.commit()
+                start = int(time.time())
+                with bridge(root) as (conn, index):
+                    assert failure(size_uid) == stable
+                    assert start <= failure(other)[2] <= int(time.time()) + 300
+                    assert failure(bad) == initial
+
+                # Correct the generated header only. The previous UID remains
+                # unavailable and its private reason must be removed.
+                native = root / "Message Sources/7.olk15MsgSource"
+                native.write_bytes(native.read_bytes().replace(b"size=4", b"size=3"))
                 source.write_bytes(original)
                 with bridge(root) as (conn, index):
                     deadline = time.monotonic() + 20
@@ -85,9 +120,24 @@ def run():
                         assert time.monotonic() < deadline
                         request(conn)
                         time.sleep(.1)
+                    assert uid(7) > size_uid and not request(conn, validity, size_uid)
+                    assert b"<7@test>" in request(conn, validity, uid(7))
+                    assert meta.execute("SELECT reason FROM retry_reasons WHERE uid=?", (size_uid,)).fetchone() is None
                     assert failure(bad) is None
                     assert not request(conn, validity, bad)
                     assert b"<21@secret.test>" in request(conn, validity, uid(21))
+
+                # Force a frame overflow without building a huge profile.
+                # This synthetic quarantine value must never reach the wire.
+                meta.execute("DELETE FROM retries")
+                meta.execute("""INSERT INTO retries SELECT ?, 'general-v1/' || policy ||
+                    '/fixture', ?, 1, 1, 1, NULL FROM mailbox_snapshot""", (other, "X" * (16 << 20)))
+                meta.commit()
+                with bridge(root) as (conn, restored):
+                    assert "IssuesRevision" not in restored and "Issues" not in restored
+                    assert "stage=issues omitted=limit" in (root / "bridge.log").read_text()
+                    assert restored["Validity"] == validity
+                    assert request(conn, validity, good)
 
 
 if __name__ == "__main__":

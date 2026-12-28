@@ -113,10 +113,21 @@ def exercise(root, container, home, part):
                         assert next(msg.iter_attachments()).get_payload(decode=True) == b"abc"
                 if phase == "on":
                     previous = found
+                    # Cache record 25 references an absent inline resource.
+                    failed = found[1][-1]
+                    assert client.uid("FETCH", failed, "(BODY.PEEK[])")[0] == "NO"
+                    assert client.uid("SEARCH", None, "KEYWORD", "$Olk15MissingPart")[1] == [failed]
+                    status, flags = client.uid("FETCH", failed, "(FLAGS)")
+                    assert status == "OK" and b"$Olk15Error" in flags[0] and b"$Olk15MissingPart" in flags[0]
                 elif phase == "warm":
                     assert previous == found
+                    with contextlib.closing(sqlite3.connect(next(home.glob("desktop-*.sqlite")))) as meta:
+                        stored = meta.execute("SELECT uid,issue FROM retries").fetchall()
+                    flags = client.uid("FETCH", "1:*", "(FLAGS)")
+                    markers = client.uid("SEARCH", None, "KEYWORD", "$Olk15Error")
+                    assert markers == ("OK", [found[1][-1]]), (markers, found, stored, flags, diagnostics.read_text())
                     before_ready = diagnostics.read_text().split("Reader connected.")[0]
-                    assert "Startup index restored=17 reconstructed=0" in before_ready
+                    assert "Startup catalog matched=17 restored=17" in before_ready
                     assert "stage=discovery" not in before_ready and "stage=fetch" not in before_ready
                     ledger, = home.glob("desktop-*.sqlite")
                     with contextlib.closing(sqlite3.connect(f"{ledger.as_uri()}?mode=ro", uri=True)) as metadata:
@@ -134,13 +145,18 @@ def exercise(root, container, home, part):
                     assert ids(client, CACHE, 5) == previous
                     missing.rename(part)
                     part.write_bytes(part.read_bytes()[:-4] + b"eHl6")
-                    for _ in range(150):
+                    # A rename during discovery can invalidate the first scan.
+                    # Allow the configured 2/5/15 second retries and a fresh
+                    # traversal, while checking stale UID rejection throughout.
+                    deadline = time.monotonic() + 60
+                    while True:
                         assert client.uid("FETCH", uid, "(BODY.PEEK[])")[0] == "NO"
                         now = ids(client, CACHE, 5)
                         if now != previous:
                             break
+                        assert time.monotonic() < deadline, diagnostics.read_text()[-2500:]
                         time.sleep(.1)
-                    assert now[0] == previous[0] and now[1][:-1] == previous[1][1:]
+                    assert now[0] == previous[0] and now[1][:-1] == previous[1][1:], (now, previous)
                     assert int(now[1][-1]) > int(previous[1][-1])
                     today = datetime.now(timezone.utc).strftime("%d-%b-%Y")
                     assert client.uid("SEARCH", None, "SINCE", today)[1][0].split() == now[1]
@@ -155,7 +171,13 @@ def run():
         root = Path(temp).resolve()
         for name in ("init.py", "desktop.py", "desktop_account.py"):
             shutil.copyfile(here / name, root / name)
-        (root / "bridge").symlink_to(here / "bridge", target_is_directory=True)
+        # Test both modes with the exact same candidate. Desktop otherwise
+        # resolves a separately installed verified build that may be stale.
+        binaries = root / "bridge/bin"
+        binaries.mkdir(parents=True)
+        release = here / "bridge/bin/Release/net10.0"
+        (binaries / "Release").symlink_to(release.parent, target_is_directory=True)
+        (binaries / "verified").symlink_to(release, target_is_directory=True)
         subprocess.run([sys.executable, "init.py", "--live"], cwd=root, check=True)
         home = root / ".local/live"
         catalog = root / "Outlook.sqlite"

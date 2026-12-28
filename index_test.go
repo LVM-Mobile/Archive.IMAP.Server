@@ -157,3 +157,70 @@ func TestSearchIntersection(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestRecoveryKeywords(t *testing.T) {
+	idx := index{Issues: map[imap.UID]string{1: "MissingPart", 2: "Changed", 3: "untrusted"}, Items: []item{{UID: 1}, {UID: 2}, {UID: 3}}}
+	idx.partition()
+	s := session{view: idx.folders[""]}
+	search := func(positive, negative []imap.Flag, want uint32) {
+		t.Helper()
+		got, err := s.Search(imapserver.NumKindUID, &imap.SearchCriteria{Flag: positive, NotFlag: negative}, nil)
+		if err != nil || got.Count != want {
+			t.Fatalf("search %+v: %v, want %d", got, err, want)
+		}
+	}
+	search([]imap.Flag{"$olk15error", "$Olk15MissingPart"}, nil, 1)
+	search(nil, []imap.Flag{recoveryError}, 2)
+	search([]imap.Flag{"$Olk15Changed"}, []imap.Flag{recoveryError}, 1)
+	m := s.view.Items[0]
+	m.setIssue("Busy")
+	search([]imap.Flag{recoveryError}, nil, 1)
+	m.setIssue("")
+	search([]imap.Flag{recoveryError}, nil, 0)
+	m.setIssue("InvalidData")
+	search([]imap.Flag{"$Olk15InvalidData"}, nil, 1)
+}
+
+func TestIssueFrameGeneration(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	r := remote{conn: a}
+	go func() {
+		defer b.Close()
+		for n, issue := range []string{"MissingPart", "InvalidData", "Changed", "MissingPart"} {
+			idx := index{Version: 2, Validity: 7, Next: 2, Conditional: true, IssuesRevision: int64(n + 1),
+				Items: []item{{State: "unresolved", UID: 1, Folder: "test"}}}
+			frame := index{Validity: 7, IssuesRevision: idx.IssuesRevision, Issues: map[imap.UID]string{1: issue}}
+			if n == 2 {
+				frame.IssuesRevision--
+			}
+			if n == 3 {
+				frame.Validity++
+			}
+			for step, value := range []index{idx, frame} {
+				want := uint64(min(n, 1))
+				if step == 1 {
+					want = 7
+				}
+				var req uint64
+				if binary.Read(b, binary.BigEndian, &req) != nil || req != want {
+					t.Errorf("request %d, want %d", req, want)
+					return
+				}
+				data, _ := json.Marshal(value)
+				binary.Write(b, binary.BigEndian, uint32(len(data)))
+				b.Write(data)
+			}
+		}
+	}()
+	for _, want := range []string{"$Olk15MissingPart", "$Olk15InvalidData", "", ""} {
+		idx, err := r.Index()
+		if err != nil {
+			t.Fatal(err)
+		}
+		flags := idx.folders["test"].Items[0].flags()
+		if want == "" && len(flags) != 0 || want != "" && (len(flags) != 2 || string(flags[1]) != want) {
+			t.Fatalf("flags %v, want %q", flags, want)
+		}
+	}
+}

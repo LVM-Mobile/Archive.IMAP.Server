@@ -1,5 +1,20 @@
 using Olk15.Profile;
 
+if (args is ["--rollback-retries", var database, var previous, var backup])
+{
+    try
+    {
+        int count = RetryRollback.ConvertLedger(database, previous, backup);
+        Console.WriteLine($"Rollback backup created. Converted {count} retry keys.");
+        return 0;
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine($"Retry rollback failed ({error.GetType().Name}). Check the stopped ledger, target build and unused backup path.");
+        return 1;
+    }
+}
+
 if (args is ["--inventory-test-data" or "--inventory-live", ..])
     return await InventoryCommand.RunAsync(args);
 

@@ -106,7 +106,11 @@ func (s *session) Select(name string, _ *imap.SelectOptions) (*imap.SelectData, 
 		return nil, err
 	}
 	s.view = box
-	return &imap.SelectData{NumMessages: uint32(len(box.Items)), UIDNext: box.Next, UIDValidity: box.Validity, ReadOnly: true}, nil
+	var flags []imap.Flag
+	if len(box.Items) > 0 && box.Items[0].issue != nil {
+		flags = recoveryKeywords
+	}
+	return &imap.SelectData{Flags: flags, PermanentFlags: []imap.Flag{}, NumMessages: uint32(len(box.Items)), UIDNext: box.Next, UIDValidity: box.Validity, ReadOnly: true}, nil
 }
 
 func (s *session) Status(name string, _ *imap.StatusOptions) (*imap.StatusData, error) {
@@ -124,7 +128,7 @@ func inDates(epoch int64, since, before time.Time) bool {
 }
 
 func (s *session) Search(kind imapserver.NumKind, c *imap.SearchCriteria, _ *imap.SearchOptions) (*imap.SearchData, error) {
-	if len(c.Header)+len(c.Body)+len(c.Text)+len(c.Or)+len(c.Not)+len(c.Flag) > 0 || c.ModSeq != nil {
+	if len(c.Header)+len(c.Body)+len(c.Text)+len(c.Or)+len(c.Not) > 0 || c.ModSeq != nil {
 		return nil, reject("Unsupported search")
 	}
 	var seq imap.SeqSet
@@ -140,7 +144,7 @@ func (s *session) Search(kind imapserver.NumKind, c *imap.SearchCriteria, _ *ima
 	for _, r := range ranges {
 		for i := r.lo; i < r.hi; i++ {
 			m := s.view.Items[i].metadata()
-			if !inDates(m.Arrived, c.Since, c.Before) || !inDates(m.Sent, c.SentSince, c.SentBefore) {
+			if !m.matchesFlags(c) || !inDates(m.Arrived, c.Since, c.Before) || !inDates(m.Sent, c.SentSince, c.SentBefore) {
 				continue
 			}
 			if m.State == "unresolved" && (c.Larger != 0 || c.Smaller != 0) {
@@ -327,7 +331,7 @@ func (s *session) fetchOne(w *imapserver.FetchWriter, seq uint32, m item, o *ima
 	response := w.CreateMessage(seq)
 	response.WriteUID(m.UID)
 	if o.Flags {
-		response.WriteFlags(nil)
+		response.WriteFlags(m.flags())
 	}
 	if o.InternalDate {
 		response.WriteInternalDate(time.Unix(m.Arrived, 0).UTC())

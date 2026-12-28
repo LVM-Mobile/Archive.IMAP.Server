@@ -190,8 +190,32 @@ per-UID failure class, attempt count, first and last failure times, next
 deadline in UTC Unix seconds and revision fingerprint. A null deadline
 means quarantine. Reconciliation checks failed candidates' direct file
 stamps and catalog evidence. A replacement UID for a failed record goes
-to the front of the retry queue. A new bridge build or recovery policy
-invalidates cached failures. Successful recovery clears the failure.
+to the front of the retry queue. Successful recovery clears the failure.
+Warm restore, ordinary publication and unchanged publication migrate retry
+keys inside the view validation transaction. A rejected catalog or failed
+validation leaves those keys and deadlines intact. The first successful
+startup converts old build GUIDs to versioned part, structure and
+general rule keys when the policy matches. A rule or policy mismatch schedules
+revalidation within five minutes, keeping earlier deadlines. Bump the relevant
+version in Ledger.RetryPrefix whenever the corresponding rules change.
+
+For MissingPart the private retry_reasons table records the size direction,
+InlineReference, AttachmentCount or Dependency. Two matching size failures
+on unchanged evidence switch to the last OLK15_RETRY_MISSING delay with the
+usual jitter. Other missing dependencies keep the full backoff sequence.
+Manual deadlines and changed evidence still take priority.
+
+A refresh rotates through up to 1,100 oldest failed records and adds at most
+100 due records, deduplicated. Above 1,100 failures, recently checked records
+wait 1,350 seconds before another routine sweep. Due retries, explicit changes
+and new arrivals bypass this delay. Successful publication checkpoints the
+rotation in retry_checks. The stage=retry-sweep line reports selected records
+and the number overdue by the 30-minute target before selection. Future
+checkpoints count as overdue immediately after a clock regression. A successful
+sweep writes a new checkpoint using the current wall clock. Slow storage
+or a larger queue can extend the interval. This budget counts records, not
+filesystem calls. Catalog reads still cover the whole account.
+
 The bridge still checks identity, size, digest and file evidence. It never
 serves replacement content under a stale UID.
 
@@ -227,9 +251,37 @@ Run `go vet ./...`, `go test -race ./...`, `dotnet build bridge`,
 `python3 test_retries.py` and `python3 test_fast_processing.py`.
 The retry fixture manipulates deadlines only in a temporary SQLite database.
 Run the Desktop integration and verified-cache tests with a matching isolated
-image and Release bridge. For rollback stop the upgraded reader and proxy,
-restore the matched previous binaries and keep the UID ledger. Older builds
-ignore the additive retry table. Never delete the ledger to clear a retry.
+image and Release bridge.
+
+### Returning to a GUID-based retry reader
+
+The previous reader invalidates unfamiliar fingerprints at publication and
+FETCH. Rehearse on generated data with the exact previous Bridge.dll first.
+Use the same recovery mode and policy in both versions.
+
+```sh
+python3 test_retry_rollback.py "$PREVIOUS_BRIDGE"
+```
+
+1. Stop the desktop agent, reader and proxy. Keep them stopped throughout
+   conversion. Set LEDGER to the current account ledger, PREVIOUS_BRIDGE to
+   the exact GUID-based Bridge.dll that will run, and BACKUP to a new file
+   in a private directory. Use the upgraded binary for this command.
+
+   ```sh
+   dotnet bridge/bin/Release/net10.0/Bridge.dll --rollback-retries "$LEDGER" "$PREVIOUS_BRIDGE" "$BACKUP"
+   ```
+
+2. Check for exit code zero. The converter reads the previous module ID
+   without executing it, takes a consistent SQLite backup and changes only
+   recognized fingerprint prefixes in one transaction. Empty Changed keys
+   stay empty. A different policy, unknown key or existing backup path
+   stops conversion. Investigate errors before switching binaries.
+3. Start the matched previous reader and proxy on the same ledger. Verify
+   UIDVALIDITY, UIDNEXT, deadlines and quarantine against the stopped state
+   before resuming sync. Rolling forward with the matching policy migrates
+   GUIDs automatically. Never replace the current ledger with an old copy
+   or delete it to clear a retry.
 
 ## Synthetic regression checks
 
@@ -242,8 +294,51 @@ with ten simulated 60-second FETCH operations.
 dotnet build bridge
 go test -race ./...
 go vet ./...
+dotnet run --project tests/Recovery -c Release
+python3 test_retry_sweep.py
 python3 test_reader_health.py
 python3 test_retries.py
 python3 test_fast_processing.py
 OLK15_HEALTH_SOAK=1 go test -timeout 13m -count=1 -run '^TestFetchHealth$' -v
 ```
+
+## Find failed messages over IMAP
+
+Select a Desktop OLK15 folder, then use these read-only commands. They need no
+message bodies or attachments.
+
+```text
+a1 UID SEARCH KEYWORD $Olk15Error
+a2 UID SEARCH KEYWORD $Olk15MissingPart
+a3 UID SEARCH KEYWORD $Olk15Changed
+a4 UID FETCH 1:* (UID FLAGS)
+```
+
+A failed message carries `$Olk15Error` and a reason such as
+`$Olk15UnsupportedStructure`. Pending revalidation (`$Olk15Changed`) and
+attachment discovery (`$Olk15Discovery`) carry only the specific keyword.
+Busy and Recovering responses leave the previous marker intact. The proxy
+updates markers after a classified fetch failure and clears them after a
+successful verified fetch. Background retry results appear when the reader
+publishes a new index and the client reselects the folder.
+
+Upgrade the bridge and proxy together to restore markers from the existing
+retry ledger on startup. These keywords add no writes to Outlook, do not
+move or hide messages, and do not change which messages a client retries.
+
+
+### Optional recovery markers on the private relay
+
+A nonempty marker set adds an IssuesRevision to the protocol 2 descriptor
+index when space allows. A proxy that sees it requests (0, 7) immediately
+and verifies the returned Validity and IssuesRevision against the index.
+The bridge pins this response to the last index sent on the connection.
+The revision is local to the reader process. A reconnect always sends a
+full first index. Older proxies ignore the extra field. Older bridges
+without the field never receive the additional request.
+
+The marker response is limited to 16 MiB. If it exceeds that limit or
+adding the revision would push the index above 32 MiB, the bridge logs
+`stage=issues omitted=limit` and sends the descriptors alone. Persisted
+keywords then remain unavailable for that generation. Foreground FETCH
+still updates markers. An oversized descriptor set alone remains an error.

@@ -41,8 +41,16 @@ def request(connection, validity=0, uid=0):
     return data
 
 
+def issues(conn, index):
+    assert "Issues" not in index
+    frame = json.loads(request(conn, 0, 7))
+    assert frame["Validity"] == index["Validity"]
+    assert frame["IssuesRevision"] == index["IssuesRevision"]
+    return frame["Issues"]
+
+
 @contextmanager
-def bridge(root, interrupt=False):
+def bridge(root, interrupt=False, binary=None):
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     server = root / ".local/live/server"
     tls.load_cert_chain(server / "cert.pem", server / "key.pem")
@@ -51,7 +59,7 @@ def bridge(root, interrupt=False):
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(180)
         start = time.monotonic()
-        command = ["dotnet", here / "bridge/bin/Debug/net10.0/Bridge.dll",
+        command = ["dotnet", binary or here / "bridge/bin/Debug/net10.0/Bridge.dll",
                    root / "Outlook.sqlite", "1", "--reconstruct", "--verified-cache"]
         env = dict(os.environ, OLK15_BRIDGE_PORT=str(listener.getsockname()[1]),
                    OLK15_DESKTOP_LEDGER=str(root / "ledger.sqlite"), OLK15_DESKTOP_RECONNECT="1")

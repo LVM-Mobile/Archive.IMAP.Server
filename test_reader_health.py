@@ -45,8 +45,15 @@ def run():
                 diagnostics = request(conn, 0, 5)
                 assert len(diagnostics) <= 1024 and b"degraded=0" in diagnostics
                 assert b"validation_age_seconds=" in diagnostics
-            db.executescript("ALTER TABLE Mail RENAME TO HiddenMail;")
-            rejected_start(root)
+            with closing(sqlite3.connect(root / "ledger.sqlite")) as meta:
+                meta.execute("INSERT INTO retries VALUES(?, 'general-v0/old', 'InvalidData', 1, 0, 0, NULL)", (ids[-1],))
+                meta.commit()
+                before = meta.execute("SELECT * FROM retries").fetchall()
+                db.executescript("ALTER TABLE Mail RENAME TO HiddenMail;")
+                rejected_start(root)
+                assert meta.execute("SELECT * FROM retries").fetchall() == before
+                meta.execute("DELETE FROM retries")
+                meta.commit()
             db.executescript("ALTER TABLE HiddenMail RENAME TO Mail;")
             with closing(sqlite3.connect(root / "ledger.sqlite")) as ledger:
                 # Corrupt evidence must fail closed, never allocate replacement UIDs.
@@ -56,8 +63,10 @@ def run():
                 rejected_start(root)
                 ledger.execute("UPDATE verification SET evidence=? WHERE uid=?", (original, ids[0]))
                 ledger.commit()
-                ledger.executescript("""CREATE TRIGGER reject_refresh BEFORE UPDATE ON items
-                    WHEN NEW.active=2 BEGIN SELECT RAISE(ABORT, 'fixture'); END;""")
+                # Even an unchanged generation must roll back a failed sweep checkpoint.
+                ledger.execute("INSERT INTO retries VALUES(?, '', 'InvalidData', 1, 0, 0, NULL)", (ids[-1],))
+                ledger.executescript("""CREATE TRIGGER reject_refresh BEFORE INSERT ON retry_checks
+                    BEGIN SELECT RAISE(ABORT, 'fixture'); END;""")
                 with bridge(root) as (conn, restored):
                     assert restored["Validity"] == validity
                     assert [r["Uid"] for r in restored["Items"]] == ids
@@ -67,6 +76,7 @@ def run():
                         time.sleep(.05)
                     assert b"degraded=1" in request(conn, 0, 5)
                     assert request(conn, validity, ids[0]) == body
+                    assert ledger.execute("SELECT COUNT(*) FROM retry_checks").fetchone() == (0,)
                     ledger.executescript("DROP TRIGGER reject_refresh;")
                     deadline = time.monotonic() + 25
                     while request(conn, 0, 2) != b"\x82":

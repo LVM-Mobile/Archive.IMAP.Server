@@ -152,7 +152,7 @@ file under `.local/` to retain the aggregate JSON report.
 
 #### Unsupported MIME diagnostics
 
-Inventory version 5 reports one fixed reason per final `UnsupportedStructure`
+Inventory version 6 retains the version 5 breakdown and reports one fixed reason per final `UnsupportedStructure`
 outcome. Each map sums to the corresponding existing outcome count.
 
 | Reason map | Outcome map | Example reason |
@@ -177,6 +177,10 @@ describes the criteria for evaluating new formats.
 
 #### Resource size diagnostics
 
+Inventory version 6 adds `NativeSizeEvidence` and the
+`Blocked/MultipartFraming` shadow outcome. Consumers that require a fixed
+schema should check `Version` before reading these fields.
+
 Inventory report version 4 adds four aggregate maps. The inventory reads no
 independent reference archive and never publishes messages.
 
@@ -195,8 +199,14 @@ independent reference archive and never publishes messages.
   checks. `Blocked/...` identifies the next failure. `OutsideScope` includes
   understated sizes and non-Base64 mismatches. `NeedsIndependentEvidence`
   means the observed mismatches involve larger declarations on validated
-  Base64 parts. It does not certify completeness, nested framing or output
-  fidelity. All three groups remain unavailable as `MissingPart`.
+  Base64 parts. The offline filter also checks the observed order of opening
+  and closing delimiters against the parsed multipart tree. A missing,
+  duplicated or out-of-order marker can yield `Blocked/MultipartFraming`.
+  Even complete framing cannot establish that all payload bytes survived.
+  All three groups remain unavailable as `MissingPart`.
+- `NativeSizeEvidence` reconciles one observation per candidate. The current
+  inventory has no independent reference provider, so every candidate counts
+  as `NoReferenceProvider`. No source bytes or digests leave the inventory.
 
 See the [recovery plan](docs/MissingPartRecoveryPlan.md) for evidence and
 rollout requirements.
