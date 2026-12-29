@@ -396,14 +396,32 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
     }
 
     private sealed record Job(long Generation, uint Uid, FetchRecord Item, Task<Attempt> Work,
-        bool Retry, Guid? Pass);
+        bool Retry, Guid? Pass, uint Original);
     private bool preferRetry;
+    private Guid? reconcilingPass;
+    private long reconcileAfter;
+
+    private bool CanDispatchManual()
+    {
+        if (!Revalidation.Reconciling) reconcilingPass = null;
+        if (Degraded || !Revalidation.Running) return false;
+        if (!Revalidation.Reconciling) return true;
+        if (reconcilingPass != Revalidation.Status.Id)
+        {
+            // Wait for a publication that includes the invalidations in this batch.
+            reconcilingPass = Revalidation.Status.Id;
+            reconcileAfter = generation + (refresh == null ? 1 : 2);
+            Stale();
+        }
+        return generation >= reconcileAfter;
+    }
 
     private ReadOnlyMemory<byte> FinishJob(Job job, Attempt attempt)
     {
-        var result = Finish(job.Uid, job.Item, attempt, job.Retry);
+        var result = Finish(job.Uid, job.Item, attempt, job.Retry, out bool stale);
         if (job.Pass == Revalidation.Status.Id && Revalidation.Status.State is "running" or "paused")
-            Revalidation.Complete(job.Uid, result.IsEmpty ? CheckResult.Failed : CheckResult.Verified);
+            Revalidation.Complete(job.Original, stale ? CheckResult.Changed :
+                result.IsEmpty ? CheckResult.Failed : CheckResult.Verified, job.Original != job.Uid);
         return result;
     }
     private Job? worker;
@@ -444,14 +462,26 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
         // request owns its own UID and will apply the same persisted deadline.
         if (!draining.IsEmpty || current == null) return;
         var due = ledger.DueRetry(Now);
-        var manual = !Degraded && (!preferRetry || due == null) ? Revalidation.Next() : null;
-        if ((manual ?? due) is not uint uid || uid == foregroundUid) return;
+        var manual = CanDispatchManual() && (!preferRetry || due == null) ? Revalidation.Next() : null;
+        if ((manual ?? due) is not uint original) return;
         preferRetry = manual.HasValue;
+        uint uid = original;
+        if (manual != null && !current.Records.ContainsKey(uid))
+        {
+            if (ledger.ActiveUid(original) is not uint replacement)
+            {
+                Revalidation.Complete(original, CheckResult.Retired);
+                return;
+            }
+            uid = replacement;
+        }
+        if (uid == foregroundUid) return;
         var item = current.Records.GetValueOrDefault(uid);
         if (item == null || item.Deferred || changed.Contains(item.Row.Record.RecordId))
         {
-            // A stale row must not monopolize the head of the queue.
-            if (manual != null) Revalidation.Complete(uid, CheckResult.Skipped);
+            if (manual != null)
+                Revalidation.Complete(original, item?.Deferred == true ? CheckResult.Deferred : CheckResult.Changed,
+                    original != uid);
             else ledger.PostponeRetry(uid, Now + 30);
             Stale();
             return;
@@ -462,15 +492,17 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
             // Foreground fetch or normal recovery may already have resolved it.
             var scope = Revalidation.Status.Scope;
             bool pending = failure == null ? item.Entry.Digest.Length == 0 : failure.NextAt <= Now;
-            if ((scope == "failed" && failure == null) || (scope == "pending" && !pending))
+            bool verified = failure == null && item.Entry.Digest.Length != 0;
+            if ((scope == "failed" && failure == null && uid == original) ||
+                (scope == "failed" && verified) || (scope == "pending" && !pending))
             {
-                Revalidation.Complete(uid, CheckResult.Skipped);
+                Revalidation.Complete(original, verified ? CheckResult.AlreadyVerified : CheckResult.Deferred, uid != original);
                 return;
             }
         }
         if (failure != null) retries++;
         worker = new(generation, uid, item, TimedRead(uid, item), failure != null,
-            manual != null ? Revalidation.Status.Id : null);
+            manual != null ? Revalidation.Status.Id : null, original);
     }
 
     public async ValueTask<ReadOnlyMemory<byte>> FetchAsync(uint validity, uint uid)
@@ -509,13 +541,14 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
             Report(uid, item, "Busy");
             return default;
         }
-        var data = Finish(uid, item, await TimedRead(uid, item), failure != null);
+        var data = Finish(uid, item, await TimedRead(uid, item), failure != null, out _);
         if (data.IsEmpty && FailureFrame.IsEmpty) Report(uid, item, "Changed");
         return data;
     }
 
-    private ReadOnlyMemory<byte> Finish(uint uid, FetchRecord item, Attempt attempt, bool retry)
+    private ReadOnlyMemory<byte> Finish(uint uid, FetchRecord item, Attempt attempt, bool retry, out bool stale)
     {
+        stale = false;
         var view = current!;
         var entry = item.Entry;
         var validation = entry.Validation!;
@@ -533,6 +566,7 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
         if (result.Issue == RecoveryIssue.Changed)
         {
             changed.Add(record.RecordId);
+            stale = true;
             return Stale();
         }
         if (timeout) return Failed("Timeout");
@@ -546,15 +580,20 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
         if (result.Mime.Length > 64 << 20) return Failed("LimitExceeded");
         var digest = Convert.ToHexString(SHA256.HashData(result.Mime.Span));
         if (relocated && !profile.DiscoveryCurrent || digest != result.OutputSha256 || !LiveFiles.FileStamp.Matches(root, files))
+        {
+            stale = true;
             return Stale();
+        }
         if (pending && !LiveFiles.Candidates(root, record).SequenceEqual(attempt.RemountedCandidates ?? validation.Files))
         {
             changed.Add(record.RecordId);
+            stale = true;
             return Stale();
         }
         if (!pending && (digest != entry.Digest || result.Mime.Length != entry.Size))
         {
             changed.Add(record.RecordId);
+            stale = true;
             return Stale();
         }
         if (pending || !validation.Files.SequenceEqual(files))

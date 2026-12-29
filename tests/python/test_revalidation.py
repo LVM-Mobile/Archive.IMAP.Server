@@ -6,10 +6,10 @@ import subprocess
 import sys
 import time
 
-from tests.python.test_verified_cache import ids, run, docker
+from tests.python.test_verified_cache import CACHE, ids, run, docker
 
 
-def revalidate(root, container, home, _part):
+def revalidate(root, container, home, part):
     def command(*args):
         reply = json.loads(docker("exec", container, "/imap", "reader-revalidate", *args))
         assert reply["accepted"], reply
@@ -65,7 +65,21 @@ def revalidate(root, container, home, _part):
                 assert command("--cancel")["state"] == "cancelled"
                 assert command("--status")["state"] == "cancelled"
                 assert ids(client, "Folder-10", 12) == before
-                print("Revalidation scopes, progress, pause, restart, resume and cancel passed.")
+                # Change a verified attachment without changing its catalog record.
+                # The old UID must retire and the pass must follow only its replacement.
+                previous = ids(client, CACHE, 5)
+                original = part.read_bytes()
+                assert original.endswith(b"YWJj")
+                part.write_bytes(original[:-4] + b"ZGVm")
+                assert command("--scope", "all")["total"] == 17
+                reconciled = wait_for("completed")
+                assert reconciled["total"] == reconciled["completed"] == 17
+                assert reconciled["replaced"] >= 1, reconciled
+                assert sum(reconciled[key] for key in ("alreadyVerified", "changed", "deferred", "retired")) == reconciled["skipped"]
+                updated = ids(client, CACHE, 5)
+                assert previous[0] == updated[0] and previous[1][0] not in updated[1]
+                assert ids(client, "Folder-10", 12) == before
+                print("Revalidation scopes, progress, pause, restart, resume, cancel and UID replacement passed.")
         finally:
             proc.terminate()
             proc.wait(timeout=20)

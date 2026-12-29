@@ -43,14 +43,9 @@ public static class ReaderRelay
         var live = mailbox as ILiveArchiveReader;
         var job = (mailbox as IRevalidationReader)?.Revalidation;
 
-        async ValueTask CheckSnapshotAsync()
-        {
-            if (live == null && job?.Next() is uint uid)
-            {
-                var data = await FetchSafelyAsync(job.Status.Validity, uid);
-                job.Complete(uid, data.IsEmpty ? CheckResult.Failed : CheckResult.Verified);
-            }
-        }
+        await using var checks = live == null && job != null
+            ? new SnapshotChecks(job, FetchSafelyAsync) : null;
+
         using var server = X509Certificate2.CreateFromPem(File.ReadAllText($"{home}/server/cert.pem"));
         using var reader = X509Certificate2.CreateFromPemFile($"{home}/reader.pem", $"{home}/reader.key");
         int retryMs = 500;
@@ -124,7 +119,7 @@ public static class ReaderRelay
                 {
                     if (reconnect) idle.CancelAfter(TimeSpan.FromMinutes(3));
                     var read = stream.ReadExactlyAsync(request, idle.Token).AsTask();
-                    if (live != null || job?.Running == true)
+                    if (live != null || job?.Running == true || checks?.Busy == true)
                     {
                         do
                         {
@@ -133,7 +128,7 @@ public static class ReaderRelay
                             if (!read.IsCompleted)
                             {
                                 if (live != null) Schedule(live, null);
-                                else await CheckSnapshotAsync();
+                                else checks?.Schedule();
                             }
                         } while (!read.IsCompleted);
                     }
@@ -144,6 +139,7 @@ public static class ReaderRelay
                 uint uid = BinaryPrimitives.ReadUInt32BigEndian(request.AsSpan(4));
                 // Index and heartbeat requests can publish a replacement generation.
                 // Dispatch their retries after publication so they use the new mappings.
+                checks?.Collect();
                 bool publishes = validity == 0 && uid <= 2;
                 bool control = validity == 0 && uid is >= 9 and <= 15;
                 if (!publishes && !control && live is not null)
@@ -205,7 +201,7 @@ public static class ReaderRelay
                 }
                 else
                 {
-                    var fetch = FetchSafelyAsync(validity, uid);
+                    var fetch = checks == null ? FetchSafelyAsync(validity, uid) : checks.FetchAsync(validity, uid);
                     if (progress && !fetch.IsCompleted)
                     {
                         var work = fetch.AsTask();
@@ -235,6 +231,7 @@ public static class ReaderRelay
                         using var writeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(80));
                         await stream.WriteAsync(frame.AsMemory(0,36), writeTimeout.Token);
                         await stream.WriteAsync(response, writeTimeout.Token);
+                        checks?.Schedule();
                         continue;
                     }
                     if (live is not null)
@@ -267,7 +264,7 @@ public static class ReaderRelay
                     if (uid == 2) await mailbox.IndexAsync();
                     Schedule(live, null);
                 }
-                else if (live == null) await CheckSnapshotAsync();
+                else if (live == null) checks?.Schedule();
                 else if (control) Schedule(live, null);
             }
         }

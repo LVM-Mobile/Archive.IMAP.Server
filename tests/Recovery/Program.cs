@@ -76,6 +76,96 @@ static void CheckRevalidation()
     finally { dir.Delete(true); }
 }
 
+static void CheckReconciliation()
+{
+    var dir = Directory.CreateTempSubdirectory();
+    try
+    {
+        var path = Path.Combine(dir.FullName, "state");
+        RevalidationJob Open() => new(path, 1, _ => [1, 2, 3, 4, 5]);
+        var job = Open();
+        Require(job.Control(RevalidationCommand.Pending));
+        job.Complete(1, CheckResult.Changed);
+        job.Complete(2, CheckResult.AlreadyVerified);
+        Require(job.Control(RevalidationCommand.Pause));
+        job = Open();
+        Require(job.Status.Completed == 1 && job.Control(RevalidationCommand.Resume) && job.Next() == 3);
+        job.Complete(3, CheckResult.Retired);
+        job.Complete(4, CheckResult.Changed);
+        job.Complete(5, CheckResult.Deferred);
+        job = Open();
+        Require(job.Reconciling && job.Next() == 1);
+        job.Complete(1, CheckResult.Verified, replaced: true);
+        job = Open();
+        Require(job.Reconciling && job.Next() == 4);
+        job.Complete(4, CheckResult.Changed);
+        Require(Open().Status is { State: "completed", Completed: 5, Skipped: 4, Verified: 1,
+            AlreadyVerified: 1, Changed: 1, Deferred: 1, Retired: 1, Replaced: 1 });
+        Require(job.Control(RevalidationCommand.All) && !job.Reconciling && job.Status.Replaced == 0);
+
+        RevalidationJob Large() => new(Path.Combine(dir.FullName, "large"), 1,
+            _ => Enumerable.Range(1, 129).Select(i => (uint)i).ToArray());
+        var large = Large();
+        Require(large.Control(RevalidationCommand.Pending));
+        for (uint uid = 1; uid <= 128; uid++) large.Complete(uid, CheckResult.Changed);
+        large = Large();
+        Require(large.Reconciling && large.Next() == 1);
+        large.Complete(1, CheckResult.Changed);
+        large = Large();
+        Require(large.Reconciling && large.Next() == 2);
+        for (uint uid = 2; uid <= 128; uid++) large.Complete(uid, CheckResult.Verified);
+        large = Large();
+        Require(!large.Reconciling && large.Next() == 129);
+        large.Complete(129, CheckResult.Verified);
+        Require(large.Status is { State: "completed", Changed: 1, Verified: 128 });
+
+        using var ledger = new Ledger(Path.Combine(dir.FullName, "ledger.sqlite"), "fixture");
+        ledger.InitRetries();
+        Entry Row(int id, string revision) => new(id, revision, "", 0, 1, "Folder-1",
+            new Validation(new string('A', 64), [], false, false));
+        var old = ledger.Publish([Row(1, "a"), Row(2, "b")]);
+        var next = ledger.Publish([Row(1, "c"), Row(3, "d")]);
+        Require(old.Items[0].Uid != next.Items[0].Uid && ledger.ActiveUid(old.Items[0].Uid) == next.Items[0].Uid);
+        Require(ledger.ActiveUid(old.Items[1].Uid) == null);
+    }
+    finally { dir.Delete(true); }
+}
+
+static async Task CheckSnapshotWorker()
+{
+    var dir = Directory.CreateTempSubdirectory();
+    try
+    {
+        var job = RevalidationJob.ForSnapshot(Path.Combine(dir.FullName, "manifest"), 1, 1);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        int calls = 0;
+        ValueTask<ReadOnlyMemory<byte>> Render(uint validity, uint uid)
+        {
+            Interlocked.Increment(ref calls);
+            started.TrySetResult();
+            Require(release.Wait(TimeSpan.FromSeconds(10)));
+            return ValueTask.FromResult<ReadOnlyMemory<byte>>(new byte[] { 1 });
+        }
+        await using var checks = new SnapshotChecks(job, Render);
+        Require(job.Control(RevalidationCommand.All));
+        checks.Schedule();
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            checks.Schedule();
+            Require(checks.Busy && calls == 1 && job.Control(RevalidationCommand.Pause));
+            Require(job.Control(RevalidationCommand.Cancel) && job.Control(RevalidationCommand.All));
+            var fetch = checks.FetchAsync(1, 1);
+            Require(!fetch.IsCompleted);
+            release.Set();
+            Require(!(await fetch).IsEmpty && calls == 1 && job.Status.Completed == 0);
+        }
+        finally { release.Set(); }
+    }
+    finally { dir.Delete(true); }
+}
+
 static void CheckMigration()
 {
     const string policy = "verification-v1/native=True/cache=True";
@@ -108,6 +198,8 @@ foreach (var diagnostics in new Func<string>[] { () => new string('x', 2048), ()
     Require(doc.RootElement.GetProperty("status").GetProperty("counts").GetProperty("published").GetInt64() == 3);
 }
 CheckRevalidation();
+CheckReconciliation();
+await CheckSnapshotWorker();
 CheckMigration();
 CheckSize();
 Console.WriteLine("Recovery protocol and migration checks passed.");

@@ -118,7 +118,23 @@ The reader saves a fixed, ordered UID list beside the account ledger or snapshot
 
 The relay dispatches at most one manual check per second. A 68,328-message pass takes at least 19 hours. Slow storage, timeouts, catalog refreshes and automatic retries can extend that time. The OLK15 reader shares its single retry worker with manual checks and joins a foreground read for the same UID. Normal retry scheduling continues. A degraded OLK15 reader waits for successful catalog validation before starting another manual read.
 
-`completed` is the sum of `verified`, `failed` and `skipped`. Failed checks include unavailable or changed data. Skips include retired UIDs and entries no longer eligible for the selected scope. The job reports reader outcomes only. Use `reader-status --json` for current health and summary progress. The retry ledger and automatic recovery remain active after a pass. Existing UID bindings retain their digest checks. A genuine revision change follows normal republication rules.
+`completed` remains the sum of `verified`, `failed` and `skipped`. Each original target contributes once. A completed pass can still have outstanding messages. The retry ledger and automatic recovery remain active. Use `reader-status --json` for current health and archive totals.
+
+| Field | Meaning |
+| --- | --- |
+| `verified` | This pass successfully read and checked a message. |
+| `failed` | This pass attempted a read and could not verify it. |
+| `alreadyVerified` | A concurrent read resolved the target before dispatch. |
+| `changed` | The source was still changing after the reconciliation attempt. |
+| `deferred` | Source eligibility or the retry state prevented dispatch. |
+| `retired` | The original UID has no active replacement. |
+| `replaced` | The pass followed a new UID for the same record. This overlaps the other results. |
+
+The four fields from `alreadyVerified` through `retired` break down `skipped`. Older checkpoints retain their aggregate counts without a breakdown for past skips. Never add `replaced` to `completed`.
+
+OLK15 keeps the original selection fixed. If a UID retires, the adapter looks up the current UID for the same account record. It checks that binding under the selected scope and never assigns new bytes to the old UID. Changed targets wait for a fresh catalog publication in batches of up to 128 original UIDs. Each gets one more opportunity. The private checkpoint preserves the queue and its position across restarts. Progress may hold steady during refresh. Finish or cancel the job before downgrading to a reader that lacks queue support.
+
+Snapshot readers use one background render at a time. Heartbeats and controls stay on the relay. Foreground reads join a render of the same UID or wait for the renderer to become available.
 
 PST/OST, MSG and OLM readers re-render their bound in-memory snapshots and check the published sizes and digests for `all`. Their pending and failed scopes are empty because these adapters have no retry ledger. Reopen or bind an archive separately to inspect a changed source. Unsupported items excluded at publication are outside the UID list.
 

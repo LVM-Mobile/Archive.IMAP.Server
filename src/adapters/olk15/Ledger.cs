@@ -19,6 +19,20 @@ internal sealed partial class Ledger : IDisposable
     internal string InventoryPath => db.DataSource + ".blocks";
     public uint Validity { get; }
 
+    // A published revision can retire a UID while a fixed pass is running.
+    // Follow only the same account record, without mutating its IMAP binding.
+    internal uint? ActiveUid(uint original)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            SELECT current.uid FROM items original
+            JOIN items current ON current.record=original.record AND current.active=1
+            WHERE original.uid=$uid
+            """;
+        cmd.Parameters.AddWithValue("$uid", (long)original);
+        return cmd.ExecuteScalar() is long uid ? checked((uint)uid) : null;
+    }
+
     internal RevalidationJob CreateRevalidation() => new(db.DataSource + ".revalidation", Validity, scope =>
     {
         using var cmd = db.CreateCommand();

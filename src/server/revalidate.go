@@ -18,18 +18,26 @@ var revalidationOps = map[string]imap.UID{
 }
 
 type revalidationStatus struct {
-	Validity  uint32    `json:"validity"`
-	State     string    `json:"state"`
-	Scope     string    `json:"scope"`
-	StartedAt time.Time `json:"startedAt"`
-	Total     uint32    `json:"total"`
-	Completed uint32    `json:"completed"`
-	Verified  uint32    `json:"verified"`
-	Failed    uint32    `json:"failed"`
-	Skipped   uint32    `json:"skipped"`
+	Validity        uint32    `json:"validity"`
+	State           string    `json:"state"`
+	Scope           string    `json:"scope"`
+	StartedAt       time.Time `json:"startedAt"`
+	Total           uint32    `json:"total"`
+	Completed       uint32    `json:"completed"`
+	Verified        uint32    `json:"verified"`
+	Failed          uint32    `json:"failed"`
+	Skipped         uint32    `json:"skipped"`
+	AlreadyVerified uint32    `json:"alreadyVerified"`
+	Changed         uint32    `json:"changed"`
+	Deferred        uint32    `json:"deferred"`
+	Retired         uint32    `json:"retired"`
+	Replaced        uint32    `json:"replaced"`
 }
 
 func (s revalidationStatus) valid() bool {
+	if s.Replaced > s.Completed || uint64(s.AlreadyVerified)+uint64(s.Changed)+uint64(s.Deferred)+uint64(s.Retired) > uint64(s.Skipped) {
+		return false
+	}
 	if s.Validity == 0 || s.Completed > s.Total || uint64(s.Verified)+uint64(s.Failed)+uint64(s.Skipped) != uint64(s.Completed) {
 		return false
 	}

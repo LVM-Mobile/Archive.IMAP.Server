@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRevalidationCLI(t *testing.T) {
@@ -124,5 +125,22 @@ func TestRevalidationAfterCachedReconnect(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRevalidationBreakdown(t *testing.T) {
+	job := revalidationStatus{Validity: 1, State: "completed", Scope: "pending", StartedAt: time.Now(),
+		Total: 5, Completed: 5, Verified: 1, Skipped: 4, AlreadyVerified: 1, Changed: 1, Deferred: 1, Retired: 1, Replaced: 1}
+	if !job.valid() {
+		t.Fatal("valid replacement and skipped outcomes rejected")
+	}
+	job.Changed++
+	if job.valid() {
+		t.Fatal("excess skipped outcomes accepted")
+	}
+	job.Changed--
+	job.Replaced = 6
+	if job.valid() {
+		t.Fatal("excess replacements accepted")
 	}
 }

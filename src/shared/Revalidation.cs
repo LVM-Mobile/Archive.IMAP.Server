@@ -12,10 +12,11 @@ public enum RevalidationCommand : uint
     Status = 9, Pending, Failed, All, Pause, Resume, Cancel
 }
 
-public enum CheckResult { Verified, Failed, Skipped }
+public enum CheckResult { Verified, Failed, AlreadyVerified, Changed, Deferred, Retired }
 
 public sealed record RevalidationStatus(Guid Id, uint Validity, string State, string Scope,
-    DateTimeOffset StartedAt, int Total, int Verified = 0, int Failed = 0, int Skipped = 0)
+    DateTimeOffset StartedAt, int Total, int Verified = 0, int Failed = 0, int Skipped = 0,
+    int AlreadyVerified = 0, int Changed = 0, int Deferred = 0, int Retired = 0, int Replaced = 0)
 {
     public int Completed => Verified + Failed + Skipped;
 }
@@ -28,6 +29,10 @@ public sealed class RevalidationJob
     private readonly string path;
     private readonly Func<RevalidationCommand, uint[]> select;
     private uint[] targets = [];
+    // Queue original UIDs, never replacement bindings. Drain once per batch.
+    private const int BatchLimit = 128;
+    private uint[] queue = [];
+    public bool Reconciling { get; private set; }
     private long nextStart;
     public RevalidationStatus Status { get; private set; }
     public bool Running => Status.State == "running";
@@ -44,11 +49,15 @@ public sealed class RevalidationJob
         if (!File.Exists(path)) return;
         try
         {
-            var saved = Load<RevalidationStatus>(path);
+            using var json = JsonDocument.Parse(File.ReadAllBytes(path));
+            var saved = json.RootElement.Deserialize<RevalidationStatus>() ?? throw new InvalidDataException();
             if (saved.Validity != validity) return;
             if (saved.State is not ("running" or "paused" or "completed" or "cancelled") ||
                 saved.Scope is not ("pending" or "failed" or "all") || saved.Id == Guid.Empty ||
                 saved.Verified < 0 || saved.Failed < 0 || saved.Skipped < 0 ||
+                saved.AlreadyVerified < 0 || saved.Changed < 0 || saved.Deferred < 0 || saved.Retired < 0 ||
+                (long)saved.AlreadyVerified + saved.Changed + saved.Deferred + saved.Retired > saved.Skipped ||
+                saved.Replaced < 0 || saved.Replaced > saved.Completed ||
                 (long)saved.Verified + saved.Failed + saved.Skipped > saved.Total ||
                 (saved.Completed == saved.Total) != (saved.State == "completed")) throw new InvalidDataException();
             if (saved.State is "running" or "paused")
@@ -58,6 +67,17 @@ public sealed class RevalidationJob
                     throw new InvalidDataException();
                 Validate(plan.Uids);
                 targets = plan.Uids;
+                if (json.RootElement.TryGetProperty("Queue", out var pending))
+                {
+                    var batch = pending.Deserialize<uint[]>() ?? throw new InvalidDataException();
+                    Validate(batch);
+                    if (batch.Length is 0 or > BatchLimit || batch.Length > saved.Total - saved.Completed ||
+                        batch.Any(uid => Array.BinarySearch(targets, 0, saved.Completed + batch.Length, uid) < 0))
+                        throw new InvalidDataException();
+                    queue = batch;
+                    Reconciling = batch.Length == BatchLimit || saved.Completed + batch.Length == saved.Total ||
+                        json.RootElement.TryGetProperty("Draining", out var flag) && flag.ValueKind == JsonValueKind.True;
+                }
             }
             Status = saved;
         }
@@ -96,9 +116,22 @@ public sealed class RevalidationJob
         finally { File.Delete(temp); }
     }
 
-    private void Commit(RevalidationStatus value)
+    private void Commit(RevalidationStatus value, uint[]? batch = null)
     {
-        Save(path, value);
+        batch ??= queue;
+        bool drain = batch.Length > 0 && (Reconciling || batch.Length == BatchLimit ||
+            value.Completed + batch.Length == value.Total);
+        if (batch.Length == 0) Save(path, value);
+        else
+        {
+            // Keep the checkpoint flat and the private UID queue off the wire.
+            var json = JsonSerializer.SerializeToNode(value)!.AsObject();
+            json["Queue"] = JsonSerializer.SerializeToNode(batch);
+            json["Draining"] = drain;
+            Save(path, json);
+        }
+        queue = batch;
+        Reconciling = drain;
         Status = value;
     }
 
@@ -114,7 +147,7 @@ public sealed class RevalidationJob
             var id = Guid.NewGuid();
             Save(path + ".uids", new Plan(id, uids));
             Commit(new(id, Status.Validity, uids.Length == 0 ? "completed" : "running", scope,
-                DateTimeOffset.UtcNow, uids.Length));
+                DateTimeOffset.UtcNow, uids.Length), []);
             targets = uids;
             return true;
         }
@@ -135,21 +168,39 @@ public sealed class RevalidationJob
     {
         if (!Running || Environment.TickCount64 < nextStart) return null;
         nextStart = Environment.TickCount64 + 1000;
-        return targets[Status.Completed];
+        return Current;
     }
 
-    public void Complete(uint uid, CheckResult result)
+    private uint Current => Reconciling ? queue[0] : targets[Status.Completed + queue.Length];
+
+    public void Complete(uint uid, CheckResult result, bool replaced = false)
     {
-        if (!(Running || Status.State == "paused") || targets[Status.Completed] != uid)
+        if (!(Running || Status.State == "paused") || Current != uid)
             throw new InvalidOperationException();
+        if (result == CheckResult.Changed && !Reconciling)
+        {
+            SaveProgress(Status, [.. queue, uid]);
+            return;
+        }
+        var skipped = Status with { Skipped = Status.Skipped + 1 };
         var next = result switch
         {
             CheckResult.Verified => Status with { Verified = Status.Verified + 1 },
             CheckResult.Failed => Status with { Failed = Status.Failed + 1 },
-            _ => Status with { Skipped = Status.Skipped + 1 }
+            CheckResult.AlreadyVerified => skipped with { AlreadyVerified = Status.AlreadyVerified + 1 },
+            CheckResult.Changed => skipped with { Changed = Status.Changed + 1 },
+            CheckResult.Deferred => skipped with { Deferred = Status.Deferred + 1 },
+            CheckResult.Retired => skipped with { Retired = Status.Retired + 1 },
+            _ => throw new ArgumentOutOfRangeException(nameof(result))
         };
         if (next.Completed == next.Total) next = next with { State = "completed" };
-        try { Commit(next); }
+        if (replaced) next = next with { Replaced = next.Replaced + 1 };
+        SaveProgress(next, Reconciling ? queue[1..] : queue);
+    }
+
+    private void SaveProgress(RevalidationStatus next, uint[] batch)
+    {
+        try { Commit(next, batch); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Status = Status with { State = "error" };
