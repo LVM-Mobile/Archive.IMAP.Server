@@ -45,6 +45,7 @@ func listenReaderStatus(reader *remote, desktop bool) error {
 		return err
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /revalidate/v1/{action}", reader.handleRevalidation)
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) {
 		status := reader.healthStatus(time.Now())
 		if !desktop {

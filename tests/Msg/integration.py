@@ -71,6 +71,21 @@ def main(root):
                     assert len(raw) <= 1024 and report["info"]["format"] == "MSG"
                     counts = report["status"]["counts"]
                     assert counts["published"] == counts["verified"] > 0
+                    def revalidate(*args):
+                        reply = subprocess.check_output(
+                            [*compose, "exec", "-T", "imap", "/imap", "reader-revalidate", *args],
+                            cwd=root, env=env, timeout=30)
+                        return json.loads(reply)["job"]
+
+                    if previous is None:
+                        assert revalidate("--scope", "pending")["total"] == 0
+                        assert revalidate("--scope", "failed")["total"] == 0
+                        assert revalidate("--scope", "all")["total"] == 2
+                        deadline = time.monotonic() + 30
+                        while revalidate("--status")["state"] != "completed":
+                            assert time.monotonic() < deadline
+                            time.sleep(.5)
+                    assert revalidate("--status")["verified"] == 2
                     status, ids = client.uid("SEARCH", None, "ALL")
                     assert status == "OK" and len(ids[0].split()) == 2
                     status, data = client.uid("FETCH", ids[0].split()[-1], "(BODY.PEEK[])")

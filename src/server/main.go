@@ -40,6 +40,9 @@ func health() {
 }
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "reader-revalidate" {
+		os.Exit(runRevalidation(os.Args[2:]))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "health" {
 		health()
 		return

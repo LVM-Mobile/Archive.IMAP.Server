@@ -49,6 +49,7 @@ type index struct {
 	FailureDetails bool
 	HealthV1       bool
 	StatusV1       bool
+	RevalidateV1   bool
 	folders        map[string]*index
 	names          []string
 }
@@ -152,6 +153,7 @@ type remote struct {
 	lastDiagnostics atomic.Pointer[diagnosticSample]
 	progress        bool
 	statusV1        bool
+	revalidateV1    bool
 }
 
 const healthInterval = 10 * time.Second
@@ -216,6 +218,7 @@ func (r *remote) attach(conn net.Conn) {
 	r.detailed = false
 	r.progress = false
 	r.statusV1 = false
+	r.revalidateV1 = false
 	r.setStatus(readerChecking)
 }
 
@@ -434,6 +437,7 @@ func (r *remote) indexLocked() (result *index, err error) {
 		r.lastDiagnostics.Store(nil)
 	}
 	r.statusV1 = idx.StatusV1
+	r.revalidateV1 = idx.RevalidateV1
 	if idx.Conditional {
 		r.cached = &idx
 		r.committed = &idx

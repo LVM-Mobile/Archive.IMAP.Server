@@ -122,7 +122,7 @@ func parseStatusFrame(raw []byte) (*readerInfo, *readerSnapshot, string, bool) {
 		return nil, nil, "", false
 	}
 	switch s.Activity {
-	case "Idle", "Scanning", "Refreshing", "Reading", "Recovering":
+	case "Idle", "Scanning", "Refreshing", "Reading", "Recovering", "Revalidating":
 	default:
 		return nil, nil, "", false
 	}

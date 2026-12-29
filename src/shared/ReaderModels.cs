@@ -13,7 +13,7 @@ public sealed record ReaderInfo(string Name, string Version, string Format)
 public enum ReaderState { Initializing, Ready, Degraded, Unavailable, Closed }
 
 [JsonConverter(typeof(JsonStringEnumConverter<ReaderActivity>))]
-public enum ReaderActivity { Idle, Scanning, Reading, Recovering, Refreshing }
+public enum ReaderActivity { Idle, Scanning, Reading, Recovering, Refreshing, Revalidating }
 
 /// <summary>Published generation only. Null means unknown. Failed conversions are a subset of unsupported items.</summary>
 public sealed record ReaderCounts(long? Total, long Published, long? Verified, long? Unsupported, long? Failed);

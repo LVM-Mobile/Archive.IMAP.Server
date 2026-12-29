@@ -98,6 +98,30 @@ The proxy keeps the original 90-second deadline. Negotiation resets on each
 connection. Older peers receive no progress words and long reads can
 therefore outlast the health sample.
 
+## Manual revalidation
+
+Run the following alternatives against the desired container. Each command returns JSON. An accepted start schedules work and returns immediately after selection. Use `--status` for the outcome.
+
+| Command after `docker exec olk15.imap.server /imap reader-revalidate` | Action |
+| --- | --- |
+| `--scope pending` | Check published UIDs awaiting their first verified read and failures whose retry deadline has arrived. |
+| `--scope failed` | Recheck every active retry record once, including deferred and quarantined records, regardless of its previous deadline. |
+| `--scope all` | Check every active published UID, including previously verified messages. |
+| `--status` | Read the current or last pass and its totals. |
+| `--pause` | Stop dispatching new checks. A read in progress can finish. |
+| `--resume` | Continue the paused pass. |
+| `--cancel` | Stop the pass. Completed changes remain in the ledger and an in-flight read can finish. |
+
+A nonzero exit indicates an invalid command, a conflicting pass, an unsupported peer, an error or an unavailable reader. After a timeout, check status before trying again. Repeating the running scope returns its progress. A different scope requires completion or cancellation. A paused pass requires resume or cancellation. A new start after completion takes a fresh selection.
+
+The reader saves a fixed, ordered UID list beside the account ledger or snapshot manifest in `.revalidation.uids` and a small atomic checkpoint in `.revalidation`. Keep both with that state. A running pass resumes on reader restart with the same UIDVALIDITY. Paused jobs stay paused. A crash between a result and its checkpoint can repeat the last check. A damaged checkpoint reports an error without blocking IMAP. A new explicit start replaces the damaged pass.
+
+The relay dispatches at most one manual check per second. A 68,328-message pass takes at least 19 hours. Slow storage, timeouts, catalog refreshes and automatic retries can extend that time. The OLK15 reader shares its single retry worker with manual checks and joins a foreground read for the same UID. Normal retry scheduling continues. A degraded OLK15 reader waits for successful catalog validation before starting another manual read.
+
+`completed` is the sum of `verified`, `failed` and `skipped`. Failed checks include unavailable or changed data. Skips include retired UIDs and entries no longer eligible for the selected scope. The job reports reader outcomes only. Use `reader-status --json` for current health and summary progress. The retry ledger and automatic recovery remain active after a pass. Existing UID bindings retain their digest checks. A genuine revision change follows normal republication rules.
+
+PST/OST, MSG and OLM readers re-render their bound in-memory snapshots and check the published sizes and digests for `all`. Their pending and failed scopes are empty because these adapters have no retry ledger. Reopen or bind an archive separately to inspect a changed source. Unsupported items excluded at publication are outside the UID list.
+
 ## File changes during a refresh
 
 The OLK15 reader compares file stamps for pending mail before reading it.

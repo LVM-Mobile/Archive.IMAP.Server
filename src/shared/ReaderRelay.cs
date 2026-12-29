@@ -13,6 +13,12 @@ public static class ReaderRelay
     internal static ReadOnlyMemory<byte> StatusFrame(IArchiveReader reader)
     {
         var status = reader.Status;
+        if (reader is IRevalidationReader { Revalidation.Running: true } active)
+        {
+            var job = active.Revalidation.Status;
+            status = status with { Activity = ReaderActivity.Revalidating,
+                Progress = new("Revalidate-" + job.Scope, job.Completed, job.Total, job.StartedAt) };
+        }
         string? counters = null;
         try { counters = (reader as ILiveArchiveReader)?.Diagnostics(); }
         catch (Exception e) when (e is System.Data.Common.DbException or IOException or InvalidDataException)
@@ -35,6 +41,16 @@ public static class ReaderRelay
     public static async Task RunAsync(IArchiveReader mailbox, string home, int port, bool reconnect)
     {
         var live = mailbox as ILiveArchiveReader;
+        var job = (mailbox as IRevalidationReader)?.Revalidation;
+
+        async ValueTask CheckSnapshotAsync()
+        {
+            if (live == null && job?.Next() is uint uid)
+            {
+                var data = await FetchSafelyAsync(job.Status.Validity, uid);
+                job.Complete(uid, data.IsEmpty ? CheckResult.Failed : CheckResult.Verified);
+            }
+        }
         using var server = X509Certificate2.CreateFromPem(File.ReadAllText($"{home}/server/cert.pem"));
         using var reader = X509Certificate2.CreateFromPemFile($"{home}/reader.pem", $"{home}/reader.key");
         int retryMs = 500;
@@ -108,13 +124,17 @@ public static class ReaderRelay
                 {
                     if (reconnect) idle.CancelAfter(TimeSpan.FromMinutes(3));
                     var read = stream.ReadExactlyAsync(request, idle.Token).AsTask();
-                    if (live is not null)
+                    if (live != null || job?.Running == true)
                     {
                         do
                         {
                             if (!read.IsCompleted) await Task.WhenAny(read, Task.Delay(1000, idle.Token));
                             if (idle.IsCancellationRequested) break;
-                            if (!read.IsCompleted) Schedule(live, null);
+                            if (!read.IsCompleted)
+                            {
+                                if (live != null) Schedule(live, null);
+                                else await CheckSnapshotAsync();
+                            }
                         } while (!read.IsCompleted);
                     }
                     await read;
@@ -125,13 +145,28 @@ public static class ReaderRelay
                 // Index and heartbeat requests can publish a replacement generation.
                 // Dispatch their retries after publication so they use the new mappings.
                 bool publishes = validity == 0 && uid <= 2;
-                if (!publishes && live is not null)
+                bool control = validity == 0 && uid is >= 9 and <= 15;
+                if (!publishes && !control && live is not null)
                     Schedule(live, validity == live.Validity ? uid : null);
                 ReadOnlyMemory<byte> response;
                 uint flags = 0;
                 if (validity == 0 && uid == 2)
                 {
                     response = live?.Degraded == true ? degraded : ready;
+                }
+                else if (control)
+                {
+                    bool accepted = false;
+                    if (sentIndex != null && job != null)
+                    {
+                        try { accepted = job.Control((RevalidationCommand)uid); }
+                        catch (Exception ex) when (ex is IOException or InvalidDataException or
+                            UnauthorizedAccessException or System.Data.Common.DbException)
+                        {
+                            Console.Error.WriteLine($"stage=revalidate error={ex.GetType().Name}");
+                        }
+                    }
+                    response = JsonSerializer.SerializeToUtf8Bytes(new { accepted, job = job?.Status }, JsonSerializerOptions.Web);
                 }
                 else if (validity == 0 && uid == 8)
                 {
@@ -232,6 +267,8 @@ public static class ReaderRelay
                     if (uid == 2) await mailbox.IndexAsync();
                     Schedule(live, null);
                 }
+                else if (live == null) await CheckSnapshotAsync();
+                else if (control) Schedule(live, null);
             }
         }
     }

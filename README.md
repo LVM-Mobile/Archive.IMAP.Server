@@ -16,6 +16,17 @@ Run `docker exec <container> /imap reader-status --json` to inspect the connecte
 
 The desktop launcher accepts `ARCHIVE_PROFILE_ROOT`, `ARCHIVE_ACCOUNT_ID`, `ARCHIVE_USERNAME` and `ARCHIVE_RECONSTRUCT` in preference to the corresponding `OLK15_*` settings. Both read-only settings must be true when supplied. Recovery keywords support both `$Archive*` and `$Olk15*` names.
 
+## Revalidate published mail
+
+Run one scope at a time. For the production desktop container, start with pending mail and check progress.
+
+```sh
+docker exec olk15.imap.server /imap reader-revalidate --scope pending
+docker exec olk15.imap.server /imap reader-revalidate --status
+```
+
+Other scopes are `failed` and `all`. Use `--pause`, `--resume` or `--cancel` on the same command. A pass verifies the reader’s own published data. Mail-Archiver storage needs a separate audit. See [scope selection and restart behavior](docs/ReaderRetries.md#manual-revalidation).
+
 ## OLK15 setup
 
 A local, read-only IMAP bridge for **classic Outlook for Mac**. A native .NET reader

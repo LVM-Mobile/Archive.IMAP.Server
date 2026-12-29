@@ -10,8 +10,9 @@ internal sealed record Entry(long RecordId, string Revision, string Digest, int 
     Validation? Validation = null);
 internal sealed class EmptyMailboxException : Exception;
 
-internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger ledger, bool verifiedCache) : ILiveArchiveReader, IDisposable
+internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger ledger, bool verifiedCache) : ILiveArchiveReader, IRevalidationReader, IDisposable
 {
+    public RevalidationJob Revalidation { get; } = ledger.CreateRevalidation();
     public ReaderInfo Info { get; } = ReaderInfo.For<Mailbox>("OutlookMac", "OLK15");
     private sealed class PinPhase(int total)
     {
@@ -326,7 +327,7 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
         // take a previously valid index over the wire limit.
         if (generation.Issues is { Count: > 0 } issues)
         {
-            var bytes = (ordered with { IssuesRevision = revision }).EncodeIndex();
+            var bytes = (ordered with { IssuesRevision = revision }).EncodeIndex(revalidate: true);
             if (bytes.Length <= limit)
             {
                 var frame = JsonSerializer.SerializeToUtf8Bytes(new { generation.Validity, IssuesRevision = revision, Issues = issues });
@@ -334,7 +335,7 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
             }
             Console.Error.WriteLine("stage=issues omitted=limit");
         }
-        var descriptors = ordered.EncodeIndex();
+        var descriptors = ordered.EncodeIndex(revalidate: true);
         if (descriptors.Length > limit) throw new InvalidDataException("Index too large.");
         return (descriptors, []);
     }
@@ -394,7 +395,17 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
         return key + "/" + Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(evidence)));
     }
 
-    private sealed record Job(long Generation, uint Uid, FetchRecord Item, Task<Attempt> Work);
+    private sealed record Job(long Generation, uint Uid, FetchRecord Item, Task<Attempt> Work,
+        bool Retry, Guid? Pass);
+    private bool preferRetry;
+
+    private ReadOnlyMemory<byte> FinishJob(Job job, Attempt attempt)
+    {
+        var result = Finish(job.Uid, job.Item, attempt, job.Retry);
+        if (job.Pass == Revalidation.Status.Id && Revalidation.Status.State is "running" or "paused")
+            Revalidation.Complete(job.Uid, result.IsEmpty ? CheckResult.Failed : CheckResult.Verified);
+        return result;
+    }
     private Job? worker;
     // Filesystem calls can outlive a deadline. Keep them single-flight and discard late results.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<uint, Task<Attempt>> draining = new();
@@ -427,21 +438,39 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
             worker = null;
             var attempt = job.Work.GetAwaiter().GetResult();
             if (generation == job.Generation && current?.Records.GetValueOrDefault(job.Uid) == job.Item)
-                Finish(job.Uid, job.Item, attempt, true);
+                FinishJob(job, attempt);
         }
         // At every RPC boundary, even under sustained load. The foreground
         // request owns its own UID and will apply the same persisted deadline.
-        if (!draining.IsEmpty || ledger.DueRetry(Now) is not uint uid || uid == foregroundUid) return;
-        var item = current?.Records.GetValueOrDefault(uid);
+        if (!draining.IsEmpty || current == null) return;
+        var due = ledger.DueRetry(Now);
+        var manual = !Degraded && (!preferRetry || due == null) ? Revalidation.Next() : null;
+        if ((manual ?? due) is not uint uid || uid == foregroundUid) return;
+        preferRetry = manual.HasValue;
+        var item = current.Records.GetValueOrDefault(uid);
         if (item == null || item.Deferred || changed.Contains(item.Row.Record.RecordId))
         {
             // A stale row must not monopolize the head of the queue.
-            ledger.PostponeRetry(uid, Now + 30);
+            if (manual != null) Revalidation.Complete(uid, CheckResult.Skipped);
+            else ledger.PostponeRetry(uid, Now + 30);
             Stale();
             return;
         }
-        retries++;
-        worker = new(generation, uid, item, TimedRead(uid, item));
+        var failure = ledger.Failure(uid);
+        if (manual != null)
+        {
+            // Foreground fetch or normal recovery may already have resolved it.
+            var scope = Revalidation.Status.Scope;
+            bool pending = failure == null ? item.Entry.Digest.Length == 0 : failure.NextAt <= Now;
+            if ((scope == "failed" && failure == null) || (scope == "pending" && !pending))
+            {
+                Revalidation.Complete(uid, CheckResult.Skipped);
+                return;
+            }
+        }
+        if (failure != null) retries++;
+        worker = new(generation, uid, item, TimedRead(uid, item), failure != null,
+            manual != null ? Revalidation.Status.Id : null);
     }
 
     public async ValueTask<ReadOnlyMemory<byte>> FetchAsync(uint validity, uint uid)
@@ -453,7 +482,7 @@ internal sealed class Mailbox(string catalog, long account, bool rebuild, Ledger
         if (worker is { } job && job.Uid == uid && job.Generation == generation && job.Item == item)
         {
             worker = null;
-            var joined = Finish(uid, item, await job.Work, true);
+            var joined = FinishJob(job, await job.Work);
             if (joined.IsEmpty && FailureFrame.IsEmpty) Report(uid, item, "Changed");
             return joined;
         }

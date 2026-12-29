@@ -19,6 +19,28 @@ internal sealed partial class Ledger : IDisposable
     internal string InventoryPath => db.DataSource + ".blocks";
     public uint Validity { get; }
 
+    internal RevalidationJob CreateRevalidation() => new(db.DataSource + ".revalidation", Validity, scope =>
+    {
+        using var cmd = db.CreateCommand();
+        string filter = scope switch
+        {
+            RevalidationCommand.Pending => "(r.uid IS NULL AND i.digest='') OR r.next_at <= $now",
+            RevalidationCommand.Failed => "r.uid IS NOT NULL",
+            RevalidationCommand.All => "1",
+            _ => throw new ArgumentOutOfRangeException(nameof(scope))
+        };
+        cmd.CommandText = $"""
+            SELECT i.uid FROM items i LEFT JOIN retries r ON r.uid=i.uid
+            WHERE i.active=1 AND ({filter}) ORDER BY i.uid
+            """;
+        if (scope == RevalidationCommand.Pending)
+            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        using var rows = cmd.ExecuteReader();
+        List<uint> result = [];
+        while (rows.Read()) result.Add(checked((uint)rows.GetInt64(0)));
+        return result.ToArray();
+    });
+
     public Ledger(string path, string identity, bool preview = false)
     {
         db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = preview ? ":memory:" : path, Pooling = false }.ToString());

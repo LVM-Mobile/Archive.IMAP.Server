@@ -6,7 +6,7 @@ using Meziantou.Framework.Email.Storage;
 
 // One immutable, memory-resident snapshot per process. The relay serializes access
 // to the non-thread-safe PST and never needs to scan a folder during FETCH.
-internal sealed class PstMailbox : IArchiveReader, IDisposable
+internal sealed class PstMailbox : IRevalidationReader, IDisposable
 {
     private const int MaxArchive = 512 << 20;
     private readonly PstFile store;
@@ -18,6 +18,7 @@ internal sealed class PstMailbox : IArchiveReader, IDisposable
     private int visited;
     private sealed record Row(uint Folder, MapiMessage Message, Descriptor Metadata);
     internal sealed record Manifest(string Archive, string Renderer, string Mapping, uint Validity, long Arrived);
+    public RevalidationJob Revalidation { get; private set; } = null!;
     public ReaderInfo Info { get; } = ReaderInfo.For<PstMailbox>("Pst", "PST-OST");
     public ReaderStatus Status { get; private set; } = ReaderStatus.Initializing;
     public int Accepted => rows.Count;
@@ -101,10 +102,11 @@ internal sealed class PstMailbox : IArchiveReader, IDisposable
         })));
         if (!create && state.Mapping != mapping) throw new InvalidDataException();
         state = state with { Mapping = mapping };
-        var candidate = new Generation(state.Validity, (uint)items.Length + 1, items).EncodeIndex();
+        var candidate = new Generation(state.Validity, (uint)items.Length + 1, items).EncodeIndex(revalidate: true);
         if (candidate.Length > 32 << 20) throw new InvalidDataException();
         if (create) CommitManifest(path, state);
         validity = state.Validity;
+        Revalidation = RevalidationJob.ForSnapshot(path, validity, Accepted);
         index = candidate;
         Status = ReaderStatus.Bound(Accepted, Unsupported, ConversionFailures);
     }

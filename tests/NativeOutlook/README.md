@@ -25,6 +25,8 @@ Copy the eight MSGs, `Workshop.pst` and `observations.json` into this directory.
 
 ## Native OST
 
-`pstextractortest@outlook.com.ost` comes from [pst-extractor commit d8e521f48bc1c8c2f9661ca0eb3c17821966ae71](https://github.com/epfromer/pst-extractor/tree/d8e521f48bc1c8c2f9661ca0eb3c17821966ae71/src/__tests__/testdata), whose README declares the MIT license. Its SHA-256 is `daacd8d441428634e103b7c1e37fe1e5909256cc917551667049b5e84dfcf5f0`.
+The optional native OST test uses `pstextractortest@outlook.com.ost` from [pst-extractor commit d8e521f48bc1c8c2f9661ca0eb3c17821966ae71](https://github.com/epfromer/pst-extractor/tree/d8e521f48bc1c8c2f9661ca0eb3c17821966ae71/src/__tests__/testdata), whose README declares the MIT license. Its SHA-256 is `daacd8d441428634e103b7c1e37fe1e5909256cc917551667049b5e84dfcf5f0`.
+
+For local development, place the OST at `.local/fixtures/native-outlook/pstextractortest@outlook.com.ost` or set `OST_FIXTURE` to its path. `.local` and `*.ost` are ignored. `make test-pst` uses the default local copy automatically, skips the native OST checks when it is absent, and fails if an explicitly configured `OST_FIXTURE` is missing. The OST is excluded from test build outputs and distributed fixtures.
 
 `ost-observations.json` was generated locally with that commit's independent TypeScript parser. Following its own fixture test's direct Root - Mailbox / IPM_SUBTREE / Inbox path avoids a damaged unrelated Reminders folder. The manifest records the seven IPM.Note subjects and the length and SHA-256 of every by-value attachment. It contains no message bodies or attachment content.

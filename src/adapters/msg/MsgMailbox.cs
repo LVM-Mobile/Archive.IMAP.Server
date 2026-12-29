@@ -4,7 +4,7 @@ using System.Text.Json;
 using Meziantou.Framework.Email.Mapi;
 using Meziantou.Framework.Email.Storage;
 
-internal sealed class MsgMailbox : IArchiveReader
+internal sealed class MsgMailbox : IRevalidationReader
 {
     private const int MaxFile = 64 << 20;
     private const long MaxArchive = 512L << 20;
@@ -15,6 +15,7 @@ internal sealed class MsgMailbox : IArchiveReader
     private sealed record Row(string Source, MapiMessage Message, Descriptor Metadata);
     private sealed record SourceFile(string Path, int Size, string Digest);
     internal sealed record Manifest(string Archive, string Renderer, string Mapping, uint Validity, long Arrived);
+    public RevalidationJob Revalidation { get; private set; } = null!;
     public ReaderInfo Info { get; } = ReaderInfo.For<MsgMailbox>("Msg", "MSG");
     public ReaderStatus Status { get; private set; } = ReaderStatus.Initializing;
     public int Accepted => rows.Count;
@@ -109,10 +110,11 @@ internal sealed class MsgMailbox : IArchiveReader
         })));
         if (!create && state.Mapping != mapping) throw new InvalidDataException();
         state = state with { Mapping = mapping };
-        var candidate = new Generation(state.Validity, (uint)items.Length + 1, items).EncodeIndex();
+        var candidate = new Generation(state.Validity, (uint)items.Length + 1, items).EncodeIndex(revalidate: true);
         if (candidate.Length > 32 << 20) throw new InvalidDataException();
         if (create) CommitManifest(path, state);
         validity = state.Validity;
+        Revalidation = RevalidationJob.ForSnapshot(path, validity, Accepted);
         index = candidate;
         Status = ReaderStatus.Bound(Accepted, Unsupported, ConversionFailures);
     }

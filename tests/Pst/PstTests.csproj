@@ -11,7 +11,6 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="../NativeOutlook/Workshop.pst" Link="Fixtures/NativeOutlook/Workshop.pst" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../NativeOutlook/pstextractortest@outlook.com.ost" Link="Fixtures/NativeOutlook/pstextractortest@outlook.com.ost" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../NativeOutlook/ost-observations.json" Link="Fixtures/NativeOutlook/ost-observations.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

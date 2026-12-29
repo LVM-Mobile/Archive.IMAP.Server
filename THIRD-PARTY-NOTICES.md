@@ -15,4 +15,4 @@ The separate PST and MSG executables use [Meziantou.Framework.Email 1.0.4](https
 and MimeKit. The separate OLM executable uses [OfficeIMO.Email 3.6.2](https://www.nuget.org/packages/OfficeIMO.Email/3.6.2),
 OfficeIMO.Core and OfficeIMO.Rtf under the [MIT notice](licenses/OfficeIMO). These dependencies are restored by NuGet.
 
-Native Outlook test fixtures and their provenance are in tests/NativeOutlook and tests/Olm/Fixtures. The OST reference corpus uses the [pst-extractor MIT notice](licenses/pst-extractor).
+Native Outlook test fixtures and their provenance are in tests/NativeOutlook and tests/Olm/Fixtures. The optional OST binary is local-only; its hash-only observations and upstream [pst-extractor MIT notice](licenses/pst-extractor) remain with the test documentation.

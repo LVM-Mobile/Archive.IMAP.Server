@@ -4,7 +4,7 @@ using System.Text.Json;
 using OfficeIMO.Email;
 using OfficeIMO.Email.Store;
 
-internal sealed class OlmMailbox : IArchiveReader
+internal sealed class OlmMailbox : IRevalidationReader
 {
     private const int MaxArchive = 512 << 20;
     private const long WireLimit = 64L << 20;
@@ -17,6 +17,7 @@ internal sealed class OlmMailbox : IArchiveReader
     private sealed record Row(string Source, EmailDocument Message, Descriptor Metadata);
     private sealed class UnsupportedMime : Exception;
     internal sealed record Manifest(string Archive, string Renderer, string Mapping, uint Validity, long Arrived);
+    public RevalidationJob Revalidation { get; private set; } = null!;
     public ReaderInfo Info { get; } = ReaderInfo.For<OlmMailbox>("Olm", "OLM");
     public ReaderStatus Status { get; private set; } = ReaderStatus.Initializing;
     public int Accepted => rows.Count;
@@ -120,10 +121,11 @@ internal sealed class OlmMailbox : IArchiveReader
         })));
         if (!create && state.Mapping != mapping) throw new InvalidDataException();
         state = state with { Mapping = mapping };
-        var candidate = new Generation(state.Validity, (uint)items.Length + 1, items).EncodeIndex();
+        var candidate = new Generation(state.Validity, (uint)items.Length + 1, items).EncodeIndex(revalidate: true);
         if (candidate.Length > 32 << 20) throw new InvalidDataException();
         if (create) CommitManifest(path, state);
         validity = state.Validity;
+        Revalidation = RevalidationJob.ForSnapshot(path, validity, Accepted);
         index = candidate;
         Status = ReaderStatus.Bound(Accepted, Unsupported, ConversionFailures);
     }

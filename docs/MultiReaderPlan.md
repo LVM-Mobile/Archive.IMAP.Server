@@ -48,6 +48,7 @@ The executables compile their adapters from `src/adapters/{olk15,pst,msg,olm}`. 
 
 - `IArchiveReader.IndexAsync()` returns immutable generation JSON and reuses the same array instance while unchanged. Conditional index responses rely on reference identity.
 - `IArchiveReader.FetchAsync()` returns nonempty MIME bytes on success. Empty memory represents stale or unavailable content; live OLK15 can additionally supply classified failure frames.
+- `IRevalidationReader` supplies a resumable UID pass. Selection belongs to the adapter. The live reader schedules guarded reads on its recovery worker, and the shared relay serializes snapshot checks.
 - `ILiveArchiveReader` adds `Validity`, scheduling, degraded state, diagnostics, retry status, issue frames and classified failure details. PST, MSG, OLM and test-data readers do not advertise these capabilities.
 - The relay serializes mailbox operations. The executable that constructs a mailbox or ledger retains ownership and disposal responsibility.
 - `IndexAsync()` returns published index bytes. Selected folder membership and descriptors remain pinned in the Go session, while unresolved bindings may resolve and recovery markers may change. A conflicting later binding returns stale rather than substituting newer content.
@@ -70,6 +71,7 @@ Requests are big-endian `(validity, uid)` pairs. Responses are length-prefixed. 
 | 6 | Progress opt-in | Empty | Enables connection-local progress words during FETCH |
 | 7 | Recovery issue frame | Empty | Returns the frame pinned to the connection's last index, even if a heartbeat advances the live generation |
 | 8 | Reader status | Request only after an index advertises `StatusV1` on this connection | Same snapshot plus optional retry diagnostics |
+| 9–15 | Revalidation | After `RevalidateV1`, use status, pending, failed, all, pause, resume and cancel respectively | The same controls use the live retry worker |
 
 Preserve these invariants:
 

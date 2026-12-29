@@ -36,6 +36,46 @@ static void CheckSize()
     }
 }
 
+static void CheckRevalidation()
+{
+    var dir = Directory.CreateTempSubdirectory();
+    try
+    {
+        using var ledger = new Ledger(Path.Combine(dir.FullName, "ledger.sqlite"), "fixture");
+        ledger.InitRetries();
+        Entry Row(int id, string digest = "") => new(id, "pending/test", digest, digest.Length == 0 ? 0 : 1,
+            1, "Folder-1", new Validation(new string('A', 64), [], false, false));
+        var index = ledger.Publish([Row(1), Row(2), Row(3), Row(4, new string('B', 64)), Row(5)]);
+        uint Uid(int i) => index.Items[i-1].Uid;
+        ledger.Fail(Uid(2), "missing", "MissingPart", DateTimeOffset.UtcNow.ToUnixTimeSeconds(), null);
+        ledger.Fail(Uid(3), "blocked", "InvalidData", 10, null);
+        ledger.Fail(Uid(5), "due", "MissingPart", 10, null);
+        var job = ledger.CreateRevalidation();
+        Require(job.Status.State == "idle" && job.Control(RevalidationCommand.Pending));
+        Require(job.Status.Total == 2 && job.Next() == Uid(1) && job.Next() == null);
+        job.Complete(Uid(1), CheckResult.Verified);
+        Require(job.Control(RevalidationCommand.Pending) && job.Status.Completed == 1);
+        Require(!job.Control(RevalidationCommand.All) && job.Control(RevalidationCommand.Pause));
+        job = ledger.CreateRevalidation();
+        Require(job.Status.State == "paused" && job.Next() == null && job.Control(RevalidationCommand.Resume));
+        Require(job.Next() == Uid(5));
+        job.Complete(Uid(5), CheckResult.Failed);
+        Require(job.Status is { State: "completed", Verified: 1, Failed: 1 });
+        Require(job.Control(RevalidationCommand.Failed) && job.Status.Total == 3);
+        Require(ledger.CreateRevalidation().Next() == Uid(2));
+        Require(job.Control(RevalidationCommand.Cancel) && ledger.CreateRevalidation().Status.State == "cancelled");
+        Require(job.Control(RevalidationCommand.All) && job.Status.Total == 5);
+        Require(ledger.Failure(Uid(3))?.NextAt == null && ledger.RetiredCount() == 0);
+        string file = Path.Combine(dir.FullName, "state");
+        var snapshot = new RevalidationJob(file, 1, _ => []);
+        Require(snapshot.Control(RevalidationCommand.All) && snapshot.Status.State == "completed");
+        Require(new RevalidationJob(file, 2, _ => []).Status.State == "idle");
+        File.WriteAllText(file, "{");
+        Require(new RevalidationJob(file, 1, _ => []).Status.State == "error");
+    }
+    finally { dir.Delete(true); }
+}
+
 static void CheckMigration()
 {
     const string policy = "verification-v1/native=True/cache=True";
@@ -67,6 +107,7 @@ foreach (var diagnostics in new Func<string>[] { () => new string('x', 2048), ()
     Require(doc.RootElement.GetProperty("diagnostics").ValueKind == JsonValueKind.Null);
     Require(doc.RootElement.GetProperty("status").GetProperty("counts").GetProperty("published").GetInt64() == 3);
 }
+CheckRevalidation();
 CheckMigration();
 CheckSize();
 Console.WriteLine("Recovery protocol and migration checks passed.");

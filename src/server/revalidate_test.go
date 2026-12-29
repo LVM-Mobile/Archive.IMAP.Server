@@ -1,0 +1,84 @@
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestRevalidationCLI(t *testing.T) {
+	for _, scope := range []string{"pending", "failed", "all"} {
+		if revalidationAction([]string{"--scope", scope}) != scope {
+			t.Fatal(scope)
+		}
+	}
+	for _, action := range []string{"status", "pause", "resume", "cancel"} {
+		if revalidationAction([]string{"--" + action, "--json"}) != action {
+			t.Fatal(action)
+		}
+	}
+	for _, args := range [][]string{nil, {"--all"}, {"--scope", "status"}, {"--scope", "one"}, {"--scope", "failed", "extra"}, {"--json"}} {
+		if revalidationAction(args) != "" {
+			t.Fatal(args)
+		}
+	}
+}
+
+func TestRevalidationNegotiation(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		c, peer := net.Pipe()
+		defer c.Close()
+		defer peer.Close()
+		r := &remote{}
+		r.attach(c)
+		go func() {
+			defer peer.Close()
+			for i, op := range []uint32{0, 10, 9} {
+				var request [8]byte
+				if _, err := io.ReadFull(peer, request[:]); err != nil {
+					return
+				}
+				if binary.BigEndian.Uint32(request[:4]) != 0 || binary.BigEndian.Uint32(request[4:]) != op {
+					t.Errorf("unexpected op %x", request)
+					return
+				}
+				reply := `{"accepted":true,"job":{"validity":2,"scope":"pending","state":"running","total":5,"completed":1,"verified":1,"startedAt":"2026-01-02T03:04:05Z","extra":"private"}}`
+				if i == 0 {
+					reply = `{"Version":2,"Validity":2,"Next":1,"Conditional":true,"RevalidateV1":` + map[bool]string{true: "true", false: "false"}[enabled] + `}`
+				} else if i == 2 {
+					reply = strings.Replace(reply, `"verified":1`, `"verified":6`, 1)
+				}
+				binary.Write(peer, binary.BigEndian, uint32(len(reply)))
+				peer.Write([]byte(reply))
+			}
+		}()
+		req := httptest.NewRequest(http.MethodPost, "/revalidate/v1/pending", nil)
+		req.SetPathValue("action", "pending")
+		w := httptest.NewRecorder()
+		r.handleRevalidation(w, req)
+		if !enabled {
+			if w.Code != http.StatusNotImplemented {
+				t.Fatal(w.Code)
+			}
+			continue
+		}
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "private") || !strings.Contains(w.Body.String(), `"completed":1`) {
+			t.Fatal(w.Body.String())
+		}
+		if _, code := r.revalidate(context.Background(), 9); code != http.StatusServiceUnavailable {
+			t.Fatal(code)
+		}
+		next, other := net.Pipe()
+		r.attach(next)
+		next.Close()
+		other.Close()
+		if r.revalidateV1 {
+			t.Fatal("capability carried across reconnect")
+		}
+	}
+}

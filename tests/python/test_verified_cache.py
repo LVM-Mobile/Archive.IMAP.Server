@@ -4,6 +4,7 @@ import email
 from datetime import datetime, timezone
 from email.policy import default
 import imaplib
+import os
 from pathlib import Path
 import sqlite3
 import ssl
@@ -167,11 +168,15 @@ def exercise(root, container, home, part):
             proc.wait(timeout=15)
 
 
-def run():
+def run(scenario=exercise):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         copy_project_files(root, "src/tools/init.py", "src/desktop/desktop.py",
                            "src/desktop/desktop_account.py")
+        image = os.environ.get("OLK15_TEST_IMAGE", "olk15-imap-server:production")
+        launcher = root / "src/desktop/desktop.py"
+        launcher.write_text(launcher.read_text().replace(
+            'image = "olk15-imap-server:production"', f'image = "{image}"'))
         # Test both modes with the exact same candidate. Desktop otherwise
         # resolves a separately installed verified build that may be stale.
         binaries = root / "src/bridge/bin"
@@ -189,13 +194,14 @@ def run():
             container = docker("run", "--rm", "-d", "--read-only", "--cap-drop=ALL",
                                "-v", f"{home}/server:/config:ro", "-p", "127.0.0.1::19993",
                                "-e", f"OLK15_PROFILE_ROOT={root}", "-e", "OLK15_ACCOUNT_ID=1",
-                               "olk15-imap-server:production")
+                               image)
             try:
-                exercise(root, container, home, part)
+                scenario(root, container, home, part)
             finally:
                 docker("stop", "-t", "1", container)
             assert before == [f.read_bytes() for f in (catalog, Path(str(catalog) + "-wal"))]
-    print("Verified folders, metadata-only restart, stable UIDs, deferred retry, and late publication passed.")
+    if scenario == exercise:
+        print("Verified folders, metadata-only restart, stable UIDs, deferred retry, and late publication passed.")
 
 
 if __name__ == "__main__":

@@ -214,13 +214,23 @@ static async Task CheckNativeOutlook()
 
 static async Task CheckNativeOst()
 {
+    string? configured = Environment.GetEnvironmentVariable("OST_FIXTURE");
+    string source = string.IsNullOrEmpty(configured)
+        ? Path.GetFullPath(".local/fixtures/native-outlook/pstextractortest@outlook.com.ost")
+        : Path.GetFullPath(configured);
+    if (!File.Exists(source))
+    {
+        if (!string.IsNullOrEmpty(configured)) throw new FileNotFoundException("Configured OST fixture is missing", source);
+        Console.WriteLine("Native Outlook OST checks skipped (local fixture absent; set OST_FIXTURE to enable)");
+        return;
+    }
     var dir = Directory.CreateTempSubdirectory("ost-native-");
     try
     {
         var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures", "NativeOutlook");
         var archive = Path.Combine(dir.FullName, "native.ost");
         var manifest = Path.Combine(dir.FullName, "manifest.json");
-        File.Copy(Path.Combine(fixtures, "pstextractortest@outlook.com.ost"), archive);
+        File.Copy(source, archive);
         var original = File.ReadAllBytes(archive);
         Require(Convert.ToHexString(SHA256.HashData(original)) ==
             "DAACD8D441428634E103B7C1E37FE1E5909256CC917551667049B5E84DFCF5F0", "native OST identity");
