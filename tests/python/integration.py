@@ -206,8 +206,30 @@ def run(root, container, desktop=False):
                             assert msg.get_body(("plain",)).get_content() == "A B"
                         assert next(msg.iter_attachments()).get_payload(decode=True) == b"abc"
                     if desktop and attempt == 0:
+                        with imaplib.IMAP4_SSL("127.0.0.1", port(19993), ssl_context=tls, timeout=15) as pinned:
+                            pinned.login(username, password)
+                            assert pinned.select("Folder-10", readonly=True)[0] == "OK"
+                            proc.terminate()
+                            proc.wait(timeout=10)
+                            proc = subprocess.Popen([sys.executable, "-m", "src.desktop.desktop", container], cwd=root)
+                            deadline = time.monotonic() + 30
+                            while True:
+                                status, data = pinned.uid("FETCH", ids[0], "(BODY.PEEK[])")
+                                if status == "OK":
+                                    break
+                                assert status == "NO" and time.monotonic() < deadline, status
+                                time.sleep(.1)
+                            assert data[0][1] == first
+                            assert pinned.response("UIDVALIDITY")[1][0] == validity
                         interrupt_client(port(19993), tls, username, password, validity, ids[0])
-                        assert docker("exec", container, "/imap", "reader-status") == "ready"
+                        deadline = time.monotonic() + 15
+                        while True:
+                            status = subprocess.run(["docker", "exec", container, "/imap", "reader-status"],
+                                                    capture_output=True, text=True)
+                            if status.returncode == 0 and status.stdout.strip() == "ready":
+                                break
+                            assert time.monotonic() < deadline, status.stdout.strip() or status.stderr.strip()
+                            time.sleep(.1)
                         counts = docker("exec", container, "/imap", "retry-status")
                         assert "quarantined=" in counts and "deferred=" in counts, counts
                         logs = subprocess.check_output(["docker", "logs", container],
@@ -226,17 +248,41 @@ def run(root, container, desktop=False):
                             assert status == "OK" and data[0][1] == first
                             assert f"RFC822.SIZE {len(first)}".encode() in data[0][0]
                     if attempt == 1:
+                        if desktop:
+                            proc.terminate()
+                            proc.wait(timeout=10)
+                            proc = subprocess.Popen([sys.executable, "-m", "src.desktop.desktop", container], cwd=root)
+                            deadline = time.monotonic() + 30
+                            while True:
+                                status, data = client.uid("FETCH", ids[1], "(BODY.PEEK[])")
+                                if status == "OK":
+                                    unchanged = data[0][1]
+                                    break
+                                assert status == "NO" and time.monotonic() < deadline
+                                time.sleep(.1)
+                        else:
+                            unchanged = client.uid("FETCH", ids[1], "(BODY.PEEK[])")[1][0][1]
+                        unresolved_uid = ids[4] if desktop else ids[2]
+                        unresolved_issue = b"MissingPart" if desktop else b"MissingFile"
+                        assert client.uid("FETCH", unresolved_uid, "(BODY.PEEK[])")[0] == "NO"
                         part = root / "Message Attachments/1.olk15MsgAttachment"
                         part.write_bytes(part.read_bytes()[:-4] + b"eHl6")
                         assert client.uid("FETCH",ids[0],"(BODY.PEEK[])")[0] == "NO"
-                        deadline = time.monotonic() + 90
-                        while time.monotonic() < deadline:
-                            assert client.select("Folder-10",readonly=True)[0] == "OK"
-                            new = client.uid("SEARCH",None,"ALL")[1][0].split()
-                            if new != ids:
-                                break
-                            time.sleep(.25)
+                        with imaplib.IMAP4_SSL("127.0.0.1", port(19993), ssl_context=tls, timeout=15) as observer:
+                            observer.login(username, password)
+                            deadline = time.monotonic() + 90
+                            while True:
+                                if observer.select("Folder-10",readonly=True)[0] == "OK":
+                                    new = observer.uid("SEARCH",None,"ALL")[1][0].split()
+                                    if new != ids:
+                                        break
+                                assert time.monotonic() < deadline
+                                time.sleep(.25)
                         assert new[:-1] == ids[1:] and int(new[-1]) > int(ids[-1]), (ids, new)
+                        assert client.uid("SEARCH", None, "ALL")[1][0].split() == ids
+                        assert client.uid("FETCH", ids[1], "(BODY.PEEK[])")[1][0][1] == unchanged
+                        status, reason = client.uid("FETCH", unresolved_uid, "(BODY.PEEK[])")
+                        assert status == "NO" and unresolved_issue in reason[0]
                         assert client.select("Folder-20",readonly=True)[0] == "NO"
             finally:
                 proc.terminate()

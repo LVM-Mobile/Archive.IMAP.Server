@@ -48,6 +48,58 @@ static void Generate(string path, bool partial, int count)
     writer.Complete();
 }
 
+static async Task CheckCrashRecovery(string archive)
+{
+    var dir = Directory.CreateTempSubdirectory("pst-crash-");
+    try
+    {
+        var original = File.ReadAllBytes(archive);
+        var baseline = Path.Combine(dir.FullName, "baseline.json");
+        int accepted;
+        bool partial;
+        using (var box = new PstMailbox(archive))
+        {
+            accepted = box.Accepted;
+            partial = box.Unsupported != 0;
+            box.Bind(baseline, true, partial);
+        }
+        var state = JsonSerializer.Deserialize<PstMailbox.Manifest>(File.ReadAllBytes(baseline))!;
+        var before = Path.Combine(dir.FullName, "before.json");
+        Reject<IOException>(() => PstMailbox.CommitManifest(before, state,
+            staged: () => throw new IOException("Interrupted staged bind")));
+        Require(!File.Exists(before) && !Directory.EnumerateFiles(dir.FullName, "before.json.*").Any(file => file != before),
+            "staged crash left manifest state");
+        using (var box = new PstMailbox(archive))
+        {
+            Reject<FileNotFoundException>(() => box.Bind(before, false, partial));
+            box.Bind(before, true, partial);
+            await box.IndexAsync();
+        }
+
+        var after = Path.Combine(dir.FullName, "after.json");
+        Reject<IOException>(() => PstMailbox.CommitManifest(after, state,
+            committed: () => throw new IOException("Interrupted committed bind")));
+        Require(File.Exists(after), "committed manifest missing");
+        Require(File.ReadAllBytes(after).SequenceEqual(File.ReadAllBytes(baseline)), "committed manifest incomplete");
+        Require(!Directory.EnumerateFiles(dir.FullName, "after.json.*").Any(file => file != after),
+            "committed temp remains");
+        using (var box = new PstMailbox(archive))
+        {
+            box.Bind(after, false, partial);
+            await box.IndexAsync();
+        }
+        Require(original.SequenceEqual(File.ReadAllBytes(archive)), "crash test modified source");
+        Console.WriteLine($"Interrupted bind recovery passed accepted={accepted}");
+    }
+    finally { dir.Delete(recursive: true); }
+}
+
+if (args is ["--crash-test", var external])
+{
+    await CheckCrashRecovery(Path.GetFullPath(external));
+    return;
+}
+
 if (args is [var destination])
 {
     Generate(destination, false, 101);
@@ -128,6 +180,7 @@ try
         box.Bind(manifest + ".partial", true, true);
     }
     Require(state.SequenceEqual(File.ReadAllBytes(manifest)), "manifest overwritten");
+    await CheckCrashRecovery(replacement);
     Console.WriteLine("PST tests passed");
 }
 finally { dir.Delete(true); }

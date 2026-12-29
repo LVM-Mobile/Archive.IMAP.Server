@@ -16,7 +16,7 @@ internal sealed class PstMailbox : IMailbox, IDisposable
     private uint validity;
     private int visited;
     private sealed record Row(uint Folder, MapiMessage Message, Descriptor Metadata);
-    private sealed record Manifest(string Archive, string Renderer, string Mapping, uint Validity, long Arrived);
+    internal sealed record Manifest(string Archive, string Renderer, string Mapping, uint Validity, long Arrived);
     public int Accepted => rows.Count;
     public int Unsupported { get; private set; }
     public int ConversionFailures { get; private set; }
@@ -99,22 +99,26 @@ internal sealed class PstMailbox : IMailbox, IDisposable
         state = state with { Mapping = mapping };
         var candidate = JsonSerializer.SerializeToUtf8Bytes(new Generation(state.Validity, (uint)items.Length + 1, items));
         if (candidate.Length > 32 << 20) throw new InvalidDataException();
-        if (create)
-        {
-            string temp = path + "." + Guid.NewGuid().ToString("N");
-            try
-            {
-                using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    JsonSerializer.Serialize(file, state);
-                    file.Flush(true);
-                }
-                File.Move(temp, path);
-            }
-            finally { File.Delete(temp); }
-        }
+        if (create) CommitManifest(path, state);
         validity = state.Validity;
         index = candidate;
+    }
+
+    internal static void CommitManifest(string path, Manifest state, Action? staged = null, Action? committed = null)
+    {
+        string temp = path + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(file, state);
+                file.Flush(true);
+            }
+            staged?.Invoke();
+            File.Move(temp, path);
+            committed?.Invoke();
+        }
+        finally { File.Delete(temp); }
     }
 
     public Task<byte[]> IndexAsync() => Task.FromResult(index ?? throw new InvalidOperationException());

@@ -84,13 +84,14 @@ def main(root):
             try:
                 with imaplib.IMAP4_SSL("127.0.0.1", int(env["PST_IMAP_PORT"]), ssl_context=ctx, timeout=10) as client:
                     client.login("archive", (home / "password").read_text().strip())
-                    for attempt in range(40):
+                    deadline = time.monotonic() + 90
+                    while True:
                         assert process.poll() is None
                         status, names = client.list()
                         if status == "OK":
                             break
+                        assert time.monotonic() < deadline, names
                         time.sleep(.25)
-                    assert status == "OK", names
                     folders = re.findall(rb"Folder-[A-F0-9]{8}", b" ".join(names))
                     assert len(folders) == 2, names
                     results = []

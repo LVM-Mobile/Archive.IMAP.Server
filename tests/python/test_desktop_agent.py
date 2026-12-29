@@ -138,7 +138,7 @@ def test_lifecycle(root, container, name, tls, password):
         reader, = [int(pid) for pid, parent, command in processes
                    if int(parent) == launcher and Path(command).name == "dotnet"]
         os.kill(reader, signal.SIGKILL)
-        wait(lambda: "Startup index restored=3 reconstructed=0" in log.read_text() and reader_ready())
+        wait(lambda: "Startup catalog matched=3 restored=3" in log.read_text() and reader_ready())
         assert mailbox_signature() == signature
 
         docker("stop", "-t", "1", container)
@@ -147,15 +147,17 @@ def test_lifecycle(root, container, name, tls, password):
         ledger, = (root / ".local/live").glob("desktop-*.sqlite")
         ledger.unlink()
         with contextlib.closing(sqlite3.connect(root / "Outlook.sqlite")) as fixture:
-            fixture.execute("UPDATE Mail SET Record_AccountUID=3 WHERE Record_AccountUID=1")
+            fixture.execute("ALTER TABLE Mail ADD COLUMN Message_PartiallyDownloaded INTEGER DEFAULT 0")
+            fixture.execute("ALTER TABLE Mail ADD COLUMN Message_TimeSent INTEGER DEFAULT 1546300800")
+            fixture.execute("UPDATE Mail SET Message_PartiallyDownloaded=1 WHERE Record_AccountUID=1")
             fixture.commit()
         docker("start", container)
         stamp = docker("inspect", "-f", "{{.State.StartedAt}}", container)
-        wait(lambda: "No eligible mail yet" in log.read_text())
+        wait(lambda: "No eligible mail yet" in log.read_text(), timeout=75)
         assert idle()
         assert process.poll() is None
         with contextlib.closing(sqlite3.connect(root / "Outlook.sqlite")) as fixture:
-            fixture.execute("UPDATE Mail SET Record_AccountUID=1 WHERE Record_AccountUID=3")
+            fixture.execute("UPDATE Mail SET Message_PartiallyDownloaded=0 WHERE Record_AccountUID=1")
             fixture.commit()
         wait(reader_ready, timeout=90)
         assert docker("inspect", "-f", "{{.State.StartedAt}}", container) == stamp

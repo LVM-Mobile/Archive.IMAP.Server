@@ -59,3 +59,16 @@ test-pst:
 
 integration-pst: build test-pst
 	python3 tests/Pst/integration.py
+
+.PHONY: test-multi-reader
+test-multi-reader: build
+	dotnet build src/bridge -c Release
+	dotnet build tests/Pst -c Release
+	docker compose -f compose.live.yaml build
+	python3 -m tests.python.test_multi_reader
+
+.PHONY: test-external-pst
+test-external-pst: build
+	dotnet build tests/Pst -c Release
+	docker compose -f compose.live.yaml build
+	python3 -m tests.Pst.external "$(PST_FIXTURE)"
