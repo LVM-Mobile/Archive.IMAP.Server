@@ -51,8 +51,8 @@ func (r *remote) revalidate(ctx context.Context, op imap.UID) (any, int) {
 	if r.conn == nil || ctx.Err() != nil {
 		return unavailable, http.StatusServiceUnavailable
 	}
-	// Negotiate even if no IMAP client has selected a folder since startup.
-	if !r.revalidateV1 && r.cached == nil {
+	// Negotiate even if no IMAP client has selected a folder since startup or reconnect.
+	if !r.revalidateV1 {
 		if _, err := r.indexLocked(); err != nil {
 			return unavailable, http.StatusServiceUnavailable
 		}

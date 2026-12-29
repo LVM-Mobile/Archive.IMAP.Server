@@ -381,6 +381,7 @@ func (r *remote) indexLocked() (result *index, err error) {
 	raw, err := r.exchangeLocked(0, conditional, 32<<20)
 	if err == nil && conditional == 1 && len(raw) == 1 && raw[0] == 1 {
 		r.cached = snapshot
+		r.revalidateV1 = snapshot.RevalidateV1
 		return snapshot, nil
 	}
 	r.cached = nil

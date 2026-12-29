@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -80,5 +81,48 @@ func TestRevalidationNegotiation(t *testing.T) {
 		if r.revalidateV1 {
 			t.Fatal("capability carried across reconnect")
 		}
+	}
+}
+
+func TestRevalidationAfterCachedReconnect(t *testing.T) {
+	conn, peer := net.Pipe()
+	defer conn.Close()
+	defer peer.Close()
+	committed := &index{Version: 2, Validity: 2, Next: 1, Conditional: true, RevalidateV1: true}
+	r := &remote{committed: committed}
+	r.attach(conn)
+	done := make(chan error, 1)
+	go func() {
+		defer peer.Close()
+		for _, expected := range []uint64{1, 9} {
+			var request uint64
+			if err := binary.Read(peer, binary.BigEndian, &request); err != nil {
+				done <- err
+				return
+			}
+			if request != expected {
+				done <- fmt.Errorf("request %d, want %d", request, expected)
+				return
+			}
+			reply := []byte{1}
+			if expected == 9 {
+				reply = []byte(`{"accepted":true,"job":{"validity":2,"scope":"none","state":"idle","total":0}}`)
+			}
+			if err := binary.Write(peer, binary.BigEndian, uint32(len(reply))); err != nil {
+				done <- err
+				return
+			}
+			if _, err := peer.Write(reply); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	if _, code := r.revalidate(context.Background(), 9); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
