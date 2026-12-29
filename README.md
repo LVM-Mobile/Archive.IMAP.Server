@@ -66,7 +66,7 @@ dotnet pack src/Olk15.Reader -c Release -o artifacts/bridge
 dotnet pack src/Olk15.Profile -c Release -o artifacts/bridge
 ```
 
-Copy both `1.2.0-preview.3` packages to the build host. From this repository run
+Copy both `1.2.0-preview.4` packages to the build host. From this repository run
 
 ```sh
 export Olk15PackageDir=/absolute/path/to/bridge-feed
