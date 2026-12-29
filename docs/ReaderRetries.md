@@ -247,8 +247,8 @@ It cannot advance a client's checkpoint or force it to fetch new mail first.
 ## Verification and rollback
 
 Use disposable profiles as described in [FastProcessing.md](FastProcessing.md).
-Run `go vet ./...`, `go test -race ./...`, `dotnet build bridge`,
-`python3 test_retries.py` and `python3 test_fast_processing.py`.
+Run `go vet ./...`, `go test -race ./...`, `dotnet build src/bridge`,
+`python3 -m tests.python.test_retries` and `python3 -m tests.python.test_fast_processing`.
 The retry fixture manipulates deadlines only in a temporary SQLite database.
 Run the Desktop integration and verified-cache tests with a matching isolated
 image and Release bridge.
@@ -260,7 +260,7 @@ FETCH. Rehearse on generated data with the exact previous Bridge.dll first.
 Use the same recovery mode and policy in both versions.
 
 ```sh
-python3 test_retry_rollback.py "$PREVIOUS_BRIDGE"
+python3 -m tests.python.test_retry_rollback "$PREVIOUS_BRIDGE"
 ```
 
 1. Stop the desktop agent, reader and proxy. Keep them stopped throughout
@@ -269,7 +269,7 @@ python3 test_retry_rollback.py "$PREVIOUS_BRIDGE"
    in a private directory. Use the upgraded binary for this command.
 
    ```sh
-   dotnet bridge/bin/Release/net10.0/Bridge.dll --rollback-retries "$LEDGER" "$PREVIOUS_BRIDGE" "$BACKUP"
+   dotnet src/bridge/bin/Release/net10.0/Bridge.dll --rollback-retries "$LEDGER" "$PREVIOUS_BRIDGE" "$BACKUP"
    ```
 
 2. Check for exit code zero. The converter reads the previous module ID
@@ -291,15 +291,15 @@ sockets. The optional ten-minute test drives an in-memory Go connection
 with ten simulated 60-second FETCH operations.
 
 ```sh
-dotnet build bridge
+dotnet build src/bridge
 go test -race ./...
 go vet ./...
 dotnet run --project tests/Recovery -c Release
-python3 test_retry_sweep.py
-python3 test_reader_health.py
-python3 test_retries.py
-python3 test_fast_processing.py
-OLK15_HEALTH_SOAK=1 go test -timeout 13m -count=1 -run '^TestFetchHealth$' -v
+python3 -m tests.python.test_retry_sweep
+python3 -m tests.python.test_reader_health
+python3 -m tests.python.test_retries
+python3 -m tests.python.test_fast_processing
+OLK15_HEALTH_SOAK=1 go test -timeout 13m -count=1 -run '^TestFetchHealth$' -v ./src/server
 ```
 
 ## Find failed messages over IMAP

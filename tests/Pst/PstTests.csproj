@@ -6,6 +6,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../pst/Pst.csproj" />
+    <ProjectReference Include="../../src/pst/Pst.csproj" />
   </ItemGroup>
 </Project>

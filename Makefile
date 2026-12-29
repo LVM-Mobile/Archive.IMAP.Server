@@ -2,27 +2,27 @@
 ARCH = $(shell docker version --format '{{.Server.Arch}}')
 
 up: build
-	python3 init.py
+	python3 -m src.tools.init
 	docker compose up --build --wait
 
 build:
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -ldflags="-s -w" -o .local/bin/imap .
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -ldflags="-s -w" -o .local/bin/imap ./src/server
 
 test:
 	go vet ./...
 	go test -race ./...
-	dotnet build bridge -c Release
+	dotnet build src/bridge -c Release
 
 smoke:
-	python3 smoke.py
+	python3 -m tests.python.smoke
 
 down:
 	docker compose down
 
 .PHONY: live stop-live
 live: build
-	dotnet build bridge -c Release
-	python3 init.py --live
+	dotnet build src/bridge -c Release
+	python3 -m src.tools.init --live
 	docker compose -f compose.live.yaml up --build --wait
 
 stop-live:
@@ -30,24 +30,24 @@ stop-live:
 
 .PHONY: integration
 integration: build
-	dotnet build bridge -c Release
+	dotnet build src/bridge -c Release
 	docker compose -f compose.live.yaml build
-	python3 integration.py
+	python3 -m tests.python.integration
 
 .PHONY: test-data verify-data
 test-data: build
-	dotnet build bridge -c Release
-	python3 init.py --test-data
-	python3 testdata.py dotnet bridge/bin/Release/net10.0/Bridge.dll --test-data-check
+	dotnet build src/bridge -c Release
+	python3 -m src.tools.init --test-data
+	python3 -m src.tools.testdata dotnet src/bridge/bin/Release/net10.0/Bridge.dll --test-data-check
 	docker compose -f compose.testdata.yaml up --build --wait
-	python3 testdata.py dotnet bridge/bin/Release/net10.0/Bridge.dll --test-data
+	python3 -m src.tools.testdata dotnet src/bridge/bin/Release/net10.0/Bridge.dll --test-data
 
 verify-data:
-	python3 verify_testdata.py
+	python3 -m src.tools.verify_testdata
 
 .PHONY: audit-test-data
 audit-test-data:
-	python3 testdata.py dotnet run --project bridge -c Release -- --audit-test-data
+	python3 -m src.tools.testdata dotnet run --project src/bridge -c Release -- --audit-test-data
 
 .PHONY: desktop-image
 desktop-image: build

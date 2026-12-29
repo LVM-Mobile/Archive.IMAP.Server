@@ -31,19 +31,23 @@ def main(root):
     def run(*cmd):
         subprocess.run(cmd, check=True, cwd=root, env=env)
 
-    for name in ["compose.pst.yaml", "Dockerfile", ".dockerignore", "init.py"]:
+    for name in ["compose.pst.yaml", "Dockerfile", ".dockerignore"]:
         shutil.copy(repo / name, root)
-    run("python3", "init.py", "--pst", instance)
+    for name in ["src/__init__.py", "src/tools/__init__.py", "src/tools/init.py"]:
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(repo / name, target)
+    run("python3", "-m", "src.tools.init", "--pst", instance)
     home = state / ("pst-" + instance)
     assert not (root / ".local" / home.name).exists()
     (root / ".local/bin").mkdir(parents=True)
     shutil.copy(repo / ".local/bin/imap", root / ".local/bin")
     run("dotnet", repo / "tests/Pst/bin/Release/net10.0/PstTests.dll", "test.pst")
-    reader = ["dotnet", repo / "pst/bin/Release/net10.0/Pst.dll"]
+    reader = ["dotnet", repo / "src/pst/bin/Release/net10.0/Pst.dll"]
     run(*reader, "probe", "test.pst")
     missing = subprocess.run([*reader, "bind", "test.pst", "uninitialized"], cwd=root, env=env)
     assert missing.returncode == 2
-    init = ["python3", "init.py", "--pst", instance]
+    init = ["python3", "-m", "src.tools.init", "--pst", instance]
     key = home / "reader.key"
     key.unlink()
     missing = subprocess.run([*reader, "bind", "test.pst", instance], cwd=root, env=env)

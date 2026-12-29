@@ -5,7 +5,7 @@ running. Use an SSH host you have previously verified. The remote login must
 be allowed to run psql as postgres against the local MailArchiver database.
 
 ```sh
-python3 archive_audit.py --ssh user@ubuntu --account ACCOUNT --host IMAP_IP --port 29993
+python3 -m src.tools.archive_audit --ssh user@ubuntu --account ACCOUNT --host IMAP_IP --port 29993
 ```
 
 Add `--verify-parts` to rehash shared attachment payloads on the database host.

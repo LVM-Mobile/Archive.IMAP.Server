@@ -39,7 +39,7 @@ The private export and detailed measurements stay outside version control. Use s
 
 ### 1. P1 — Classify failures and avoid futile retries
 
-Work in `bridge/Profile/NativeRecovery.cs`, `HtmlResources.cs`, `CacheRecovery.cs`, `bridge/Mailbox.cs` and `bridge/RetryLedger.cs`.
+Work in `src/bridge/Profile/NativeRecovery.cs`, `HtmlResources.cs`, `CacheRecovery.cs`, `src/bridge/Mailbox.cs` and `src/bridge/RetryLedger.cs`.
 
 - [x] Retain the compatible MissingPart response while recording an internal reason for declared-size mismatch, absent inline reference, attachment-count mismatch or missing dependency. Distinguish inaccessible storage and timeouts. Record counts and sizes only.
 - [ ] Confirm repeatable failures once against unchanged evidence. Then wait for dependency or recovery-rule changes, a manual retry or a bounded periodic recheck. Keep transient I/O backoff and jitter. Preserve a path to recovery when the original path was absent.
@@ -59,7 +59,7 @@ Work in `Mailbox.Prepare`, `PinFiles`, `LiveFiles` and `AttachmentDiscovery`.
 
 ### 3. P2 — Publish only changed ledger state
 
-Work in `bridge/Ledger.cs` and `bridge/Mailbox.cs`.
+Work in `src/bridge/Ledger.cs` and `src/bridge/Mailbox.cs`.
 
 - [ ] Compare the prepared generation with the latest committed bindings, including FETCH resolutions and retry changes made during the scan. Separate successful validation time from descriptor changes.
 - [ ] Skip redundant item writes and index serialization when the published descriptors are unchanged. Persist changed evidence and reconcile retries even if the wire index can be reused.
@@ -69,7 +69,7 @@ Work in `bridge/Ledger.cs` and `bridge/Mailbox.cs`.
 
 ### 4. P2 — Reduce MIME copies and repeated parsing
 
-Work in `bridge/Reader/Internal/MimePayloadParser.cs`, `bridge/Profile/ProfileRecovery.cs`, `bridge/Mailbox.cs` and the relay. The working tree moves relay code from `Program.cs` to `ReaderRelay.cs`. Check equivalent parser changes in the sibling Olk15.Reader repository.
+Work in `src/bridge/Reader/Internal/MimePayloadParser.cs`, `src/bridge/Profile/ProfileRecovery.cs`, `src/bridge/Mailbox.cs` and the relay. The working tree moves relay code from `Program.cs` to `ReaderRelay.cs`. Check equivalent parser changes in the sibling Olk15.Reader repository.
 
 - [ ] Carry the validated date and final payload digest with the exact immutable byte buffer. Retain independent proxy verification. Invalidate cached metadata whenever output bytes change.
 - [ ] Validate Base64 in bounded chunks with strict whitespace, padding, truncation and chunk-boundary tests. Preserve original bytes, CR-only offsets and protected-content behavior.
@@ -89,14 +89,14 @@ Work in `bridge/Reader/Internal/MimePayloadParser.cs`, `bridge/Profile/ProfileRe
 Run the following checks after each applicable increment from the server checkout on macOS. Add the new phase-specific cases to the fixture suites.
 
 ```sh
-dotnet build bridge
+dotnet build src/bridge
 go test -race -count=1 ./...
 go vet ./...
-python3 test_reader_health.py
-python3 test_retries.py
-python3 test_fast_processing.py
-python3 test_fast_processing.py --scale
-OLK15_HEALTH_SOAK=1 go test -timeout 13m -count=1 -run '^TestFetchHealth$' -v
+python3 -m tests.python.test_reader_health
+python3 -m tests.python.test_retries
+python3 -m tests.python.test_fast_processing
+python3 -m tests.python.test_fast_processing --scale
+OLK15_HEALTH_SOAK=1 go test -timeout 13m -count=1 -run '^TestFetchHealth$' -v ./src/server
 ```
 
 1. Attach a before/after table and compatibility results to each change. Treat numerical targets as proposed engineering goals. Block release on data-integrity or UID regressions.

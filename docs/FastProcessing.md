@@ -16,12 +16,12 @@ Avoid replacing a deployed tag. Run the following in the server directory.
 ```sh
 go vet ./...
 go test -race ./...
-dotnet build bridge
-python3 test_fast_processing.py
-python3 test_fast_processing.py --scale
-python3 integration.py --desktop
-python3 test_verified_cache.py
-python3 test_desktop_agent.py
+dotnet build src/bridge
+python3 -m tests.python.test_fast_processing
+python3 -m tests.python.test_fast_processing --scale
+python3 -m tests.python.integration --desktop
+python3 -m tests.python.test_verified_cache
+python3 -m tests.python.test_desktop_agent
 ```
 
 The Python fixtures generate a private WAL profile, certificates and account.

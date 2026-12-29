@@ -78,7 +78,9 @@ try
     {
         Reject<IOException>(() => box.Bind(manifest, true, false));
         box.Bind(manifest, false, false);
-        Require((await box.IndexAsync()).SequenceEqual(first), "restart");
+        var restored = await box.IndexAsync();
+        Require(restored.SequenceEqual(first), "restart");
+        Require(ReferenceEquals(restored, await box.IndexAsync()), "stable restart index");
         var generation = JsonSerializer.Deserialize<Generation>(first)!;
         Require(generation.Next == 102 && generation.Items.Select(x=>x.Folder).Distinct().Count() == 2, "mapping");
         Require((await box.FetchAsync(0, 1)).IsEmpty && (await box.FetchAsync(generation.Validity, 102)).IsEmpty, "stale");

@@ -6,8 +6,8 @@ It never marks a UID archived or changes the running sync policy.
 Run from Olk15.IMAP with the test reader active.
 
 ```sh
-python3 -B -m unittest test_benchmark_uid
-python3 -B benchmark_uid.py --lan --since 17-Dec-2026 --previous 563
+python3 -B -m unittest tests.python.test_benchmark_uid
+python3 -B -m src.tools.benchmark_uid --lan --since 17-Dec-2026 --previous 563
 ```
 
 The example date and simulated previous UIDNEXT belong to the December test

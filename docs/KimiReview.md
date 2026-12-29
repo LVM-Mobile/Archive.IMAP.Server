@@ -37,7 +37,7 @@ compatibility or migration issue before suggesting performance work.
 
 Trace the retry map from Ledger.RecoveryIssues through Generation.Issues,
 Mailbox.Encode, ReaderRelay and the Go index partition into SELECT, FETCH FLAGS,
-KEYWORD and UNKEYWORD. Review recovery_flags.go, provider.go and session.go.
+KEYWORD and UNKEYWORD. Review src/server/recovery_flags.go, src/server/provider.go and src/server/session.go.
 
 1. Verify one UID can carry a reason and $Olk15Error. Changed and Discovery
    carry only their reason. Busy, Recovering and unknown names cannot invent
@@ -55,7 +55,7 @@ KEYWORD and UNKEYWORD. Review recovery_flags.go, provider.go and session.go.
 
 ## 2. Retry policy and metadata work
 
-Inspect bridge/RetryLedger.cs, Mailbox.cs and Ledger.cs.
+Inspect src/bridge/RetryLedger.cs, Mailbox.cs and Ledger.cs.
 
 1. Migrate a legacy GUID fingerprint on startup. A compatible policy must
    retain the catalog and revision suffix, attempts, timestamps, quarantine
@@ -89,7 +89,7 @@ Inspect bridge/RetryLedger.cs, Mailbox.cs and Ledger.cs.
 
 ## 3. MissingPart evidence and stopping point
 
-Trace bridge/Profile/NativeRecovery.cs, ResourceAudit.cs, ShadowFraming.cs
+Trace src/bridge/Profile/NativeRecovery.cs, ResourceAudit.cs, ShadowFraming.cs
 and RecoveryInventory.cs. The new check runs only in the offline mismatch
 path. Match exact delimiter lines in the order expected from the parsed
 multipart tree. Check nested terminators, repeated boundaries, CR-only
@@ -161,21 +161,21 @@ Use a disposable macOS checkout with Go, .NET 10, Python and Docker Desktop.
 Run the following from the server root. The Python bridge harness uses Debug.
 The IMAPS fixture maps both reader modes to the candidate Release output.
 Use an isolated Docker context or a separate review tag consistently in
-the disposable copies of desktop.py and test_verified_cache.py.
+the disposable copies of src/desktop/desktop.py and tests/python/test_verified_cache.py.
 
 ```sh
 make test
-dotnet build bridge
+dotnet build src/bridge
 dotnet run --project tests/Recovery -c Release
-python3 test_retry_rollback.py "$PREVIOUS_BRIDGE"
-dotnet build bridge -c Release -o .local/inventory-build
-python3 test_inventory.py
-python3 test_retry_sweep.py
-python3 test_retries.py
-python3 test_fast_processing.py
-python3 test_reader_health.py
+python3 -m tests.python.test_retry_rollback "$PREVIOUS_BRIDGE"
+dotnet build src/bridge -c Release -o .local/inventory-build
+python3 -m tests.python.test_inventory
+python3 -m tests.python.test_retry_sweep
+python3 -m tests.python.test_retries
+python3 -m tests.python.test_fast_processing
+python3 -m tests.python.test_reader_health
 make desktop-image
-python3 test_verified_cache.py
+python3 -m tests.python.test_verified_cache
 ```
 
 Record the exact test that failed, any exclusions and the affected release

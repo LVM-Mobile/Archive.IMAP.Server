@@ -10,20 +10,20 @@ From the repository root with .NET 10, Python 3, OpenSSL, Go, Make and Docker De
 export PST_INSTANCE=sample
 export PST_STATE_ROOT="$PWD/.local"
 archive="/path/to/offline.pst"
-dotnet build pst -c Release
-dotnet pst/bin/Release/net10.0/Pst.dll probe "$archive"
-python3 init.py --pst "$PST_INSTANCE"
-dotnet pst/bin/Release/net10.0/Pst.dll bind "$archive" "$PST_INSTANCE"
+dotnet build src/pst -c Release
+dotnet src/pst/bin/Release/net10.0/Pst.dll probe "$archive"
+python3 -m src.tools.init --pst "$PST_INSTANCE"
+dotnet src/pst/bin/Release/net10.0/Pst.dll bind "$archive" "$PST_INSTANCE"
 make build
 docker compose -f compose.pst.yaml up --build --wait
-dotnet pst/bin/Release/net10.0/Pst.dll serve "$archive" "$PST_INSTANCE"
+dotnet src/pst/bin/Release/net10.0/Pst.dll serve "$archive" "$PST_INSTANCE"
 ```
 
-Set PST_STATE_ROOT to the same absolute directory for init.py, Compose and the reader. It defaults to the repository’s .local directory when launched from the repository root. Use a private directory outside version control. Review the counts before binding. If unsupported items exist, both bind and serve require an explicit trailing `--allow-partial`. Structural errors always stop publication. Do not use partial mode to certify a backup.
+Set PST_STATE_ROOT to the same absolute directory for src.tools.init, Compose and the reader. It defaults to the repository’s .local directory when launched from the repository root. Use a private directory outside version control. Review the counts before binding. If unsupported items exist, both bind and serve require an explicit trailing `--allow-partial`. Structural errors always stop publication. Do not use partial mode to certify a backup.
 
 Connect over IMAPS to localhost port 39993 as `archive`. The password file is `$PST_STATE_ROOT/pst-INSTANCE/password` and the certificate is `$PST_STATE_ROOT/pst-INSTANCE/server/cert.pem`. Trust only that certificate for this test account. The PST stays on the reader host. Only the server configuration directory is mounted in Docker. Include every `Folder-XXXXXXXX` folder in the client. The synthetic INBOX is empty. Physical folders with mail are addressed by hexadecimal node ID, without original names or hierarchy.
 
-Stop the reader with Ctrl-C and use `docker compose -f compose.pst.yaml down`. On restart, restore the same environment, rerun `python3 init.py --pst "$PST_INSTANCE"`, then start Compose and serve again. Run bind only once. To run another archive, use a unique lowercase instance name, credentials and unused loopback ports by exporting PST_IMAP_PORT and PST_RELAY_PORT in the same shell before Compose and serve. The default relay port is 39994. Keep each client account tied to one instance.
+Stop the reader with Ctrl-C and use `docker compose -f compose.pst.yaml down`. On restart, restore the same environment, rerun `python3 -m src.tools.init --pst "$PST_INSTANCE"`, then start Compose and serve again. Run bind only once. To run another archive, use a unique lowercase instance name, credentials and unused loopback ports by exporting PST_IMAP_PORT and PST_RELAY_PORT in the same shell before Compose and serve. The default relay port is 39994. Keep each client account tied to one instance.
 
 ## Credential renewal and upgrades
 

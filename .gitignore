@@ -10,7 +10,7 @@ obj/
 .env*
 .DS_Store
 __pycache__/
-/Olk15.IMAP
+/server
 plan_*.md
 
 *.pst

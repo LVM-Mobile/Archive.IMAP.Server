@@ -35,7 +35,7 @@ Run commands from the repository root. No sibling repository is required.
 ```sh
 make up
 make smoke
-dotnet run --file Interop.cs
+dotnet run --file src/tools/Interop.cs
 make down
 ```
 
@@ -58,7 +58,7 @@ uses the same host path resolved by Compose. The image contains no mail.
 Stop the previous reader and rerun `make test-data` after changing the path.
 A container restart alone cannot change a bind mount. Each path gets its own
 UID ledger under `.local/`. The default folder keeps its original ledger.
-For direct bridge commands prefix the command with `python3 testdata.py`
+For direct bridge commands prefix the command with `python3 -m src.tools.testdata`
 to apply the Compose settings.
 Keep its offline `Outlook.copy.sqlite` and `Message Sources/` unchanged during
 the run. The native reader opens the existing catalog read-only and indexes
@@ -70,7 +70,7 @@ Run these checks in another terminal once the reader connects.
 
 ```sh
 make verify-data
-dotnet run --file Interop.cs -- --test-data
+dotnet run --file src/tools/Interop.cs -- --test-data
 ```
 
 Include all folders in the test account sync. Folder numbers represent catalog
@@ -109,9 +109,9 @@ does not establish the presence of a valid Date or Message-ID.
 ### Live recovery inventory on macOS
 
 Build the separate inventory bridge with
-`dotnet build bridge -c Release -o .local/inventory-build`. With the configured
+`dotnet build src/bridge -c Release -o .local/inventory-build`. With the configured
 Desktop container running and its account already approved, run
-`python3 desktop.py --inventory`. This uses a temporary private SQLite backup,
+`python3 -m src.desktop.desktop --inventory`. This uses a temporary private SQLite backup,
 reads external files in place and prints aggregate JSON. Progress goes to
 stderr. The scan does not publish mail or open the IMAP UID ledger. Allow
 space for a catalog copy. External files can change during the scan, so
@@ -124,8 +124,8 @@ from the installed reader and does not use Docker, the network, the UID ledger
 or the live profile. Restore the bridge packages once before the offline build.
 
 ```sh
-dotnet build bridge -c Release --no-restore -o .local/inventory-build
-python3 test_inventory.py
+dotnet build src/bridge -c Release --no-restore -o .local/inventory-build
+python3 -m tests.python.test_inventory
 OLK15_TEST_ROOT="../Olk15-TestData" dotnet .local/inventory-build/Bridge.dll --inventory-test-data
 ```
 
@@ -267,7 +267,7 @@ messages eligible for publication.
 ### Compare the test archive
 
 To check the live native-source recovery rules against the configured offline
-fixture, run `python3 testdata.py dotnet bridge/bin/Release/net10.0/Bridge.dll --check-test-recovery`.
+fixture, run `python3 -m src.tools.testdata dotnet src/bridge/bin/Release/net10.0/Bridge.dll --check-test-recovery`.
 This prints aggregate counts and verifies each eligible revision twice without
 publishing or changing the UID ledger. A partial fixture can have many catalog
 rows with missing files.
@@ -277,14 +277,14 @@ test ledger. The running service reads a fixed generation until restarted.
 Use only the dedicated test account and include INBOX and all test folders.
 
 ```sh
-dotnet run --file CompareArchive.cs -- --self-test
-dotnet run --file CompareArchive.cs -- --inventory
-dotnet run --file CompareArchive.cs -- --roundtrip
+dotnet run --file src/tools/CompareArchive.cs -- --self-test
+dotnet run --file src/tools/CompareArchive.cs -- --inventory
+dotnet run --file src/tools/CompareArchive.cs -- --roundtrip
 ```
 
 The round trip simulates an EML ZIP in RAM with one message per Message-ID.
 It tests the verifier itself. To compare a real Mail-Archiver EML ZIP stream,
-pipe it into `dotnet run --file CompareArchive.cs -- --stdin`. An existing
+pipe it into `dotnet run --file src/tools/CompareArchive.cs -- --stdin`. An existing
 test-only ZIP at `archive.zip` in the configured folder can instead be checked with
 `--export`. No messages are extracted to disk. Limit the ZIP and its total
 uncompressed size to 512 MiB and each entry to 128 MiB.
@@ -300,8 +300,8 @@ concluding data loss. This does not certify raw headers or MIME byte identity.
 ## Docker Desktop on the Mac
 
 Build the local image with `make desktop-image`, build the reader with
-`dotnet build bridge -c Release`, and provision the local configuration
-with `python3 init.py --live` on first use. The password stays in
+`dotnet build src/bridge -c Release`, and provision the local configuration
+with `python3 -m src.tools.init --live` on first use. The password stays in
 `.local/live/password`. Never put passwords in container variables.
 
 In Docker Desktop open Images, choose `olk15-imap-server:production`, then
@@ -330,7 +330,7 @@ in the desktop-linux context. It ignores the project's .env file.
 
 ### Start and stop with Docker Desktop
 
-Install once as the logged-in Mac user with `python3 install_agent.py`.
+Install once as the logged-in Mac user with `python3 -m src.desktop.install_agent`.
 The LaunchAgent watches `olk15.imap.server` in Docker Desktop. Start that
 container to connect. The first time, confirm the catalog path on the Mac.
 Leave the ID unset to choose an account from the list of IDs and counts.
@@ -362,7 +362,7 @@ background recovery and the effect on archive sync progress.
 
 The agent finds the Docker Desktop CLI even when its directory is missing
 from the login agent's PATH. It does not start Docker or containers. Use
-`python3 install_agent.py --remove` to uninstall. Reinstall after moving
+`python3 -m src.desktop.install_agent --remove` to uninstall. Reinstall after moving
 the project. The manual launcher is an alternative to the agent.
 
 When upgrading an older Desktop deployment, rebuild the image and the Mac
@@ -371,20 +371,20 @@ If verified-cache recovery is enabled, rebuild the verified bridge too:
 
 ```sh
 make desktop-image
-dotnet build bridge -c Release
-dotnet build bridge -c Release -o bridge/bin/verified  # Only for verified cache
+dotnet build src/bridge -c Release
+dotnet build src/bridge -c Release -o src/bridge/bin/verified  # Only for verified cache
 ```
 
 ### Manual reader
 
 If the account ID is unknown, leave it unset, start the container and run
-`python3 desktop.py --probe` on the Mac. Use `python3 desktop.py --account ID`
+`python3 -m src.desktop.desktop --probe` on the Mac. Use `python3 -m src.desktop.desktop --account ID`
 with the selected number. If the ID is already configured, use
-`python3 desktop.py`. Append the container name if you chose a different name.
+`python3 -m src.desktop.desktop`. Append the container name if you chose a different name.
 Keep this process running during synchronization. The relay retries after a restart of the same container. Each profile and account has a separate desktop UID ledger.
 
 The reader channel runs through `docker exec -i` with mutual TLS and no
-published reader port. Use `python3 integration.py --desktop` to verify the
+published reader port. Use `python3 -m tests.python.integration --desktop` to verify the
 current image with an isolated generated catalog and temporary credentials.
 
 ### Metadata startup and deferred reads
@@ -417,7 +417,7 @@ Attachment discovery starts only on a missing direct attachment with a block
 ID. One background worker checkpoints paths, block IDs and file stamps beside
 the ledger in a .blocks database. It rechecks coverage before using unique
 matches. The retry worker can resume deferred reads. Direct references remain available.
-Run `dotnet build bridge` and `python3 test_fast_processing.py` on macOS for
+Run `dotnet build src/bridge` and `python3 -m tests.python.test_fast_processing` on macOS for
 the generated relay fixtures. Add `--scale` for the larger inventory runs.
 See [fixture results and limitations](docs/FastProcessing.md).
 
@@ -433,13 +433,13 @@ the setting. Build the separate Mac bridge once, then enable it for that
 profile and account.
 
 ```sh
-dotnet build bridge -c Release -o bridge/bin/verified
-python3 desktop.py --verified-cache on
+dotnet build src/bridge -c Release -o src/bridge/bin/verified
+python3 -m src.desktop.desktop --verified-cache on
 ```
 
 Restart the container in Docker Desktop to apply. Keep `OLK15_RECONSTRUCT`
 set to `true`. Wait for `Reader connected` in `.local/desktop-agent.log`
-before syncing. To disable, run `python3 desktop.py --verified-cache off`
+before syncing. To disable, run `python3 -m src.desktop.desktop --verified-cache off`
 and restart. Disabling hides recovery folders and retires their UIDs on the
 next successful reconciliation. Existing archived copies remain intact.
 
@@ -455,7 +455,7 @@ every MIME alternative. Archiving a projection may cause a later original
 with the same Message-ID to be skipped. Partial recovery stays disabled.
 
 With both Release and verified builds installed, run
-`python3 test_verified_cache.py` for the isolated IMAPS regression test.
+`python3 -m tests.python.test_verified_cache` for the isolated IMAPS regression test.
 
 ## Connect a profile
 
@@ -465,14 +465,14 @@ path to the selected profile's catalog, preserving the quotes.
 ```sh
 make live
 catalog="$HOME/Library/Group Containers/UBF8T346G9.Office/Outlook/Outlook 15 Profiles/Main Profile/Data/Outlook.sqlite"
-dotnet bridge/bin/Release/net10.0/Bridge.dll --probe "$catalog"
+dotnet src/bridge/bin/Release/net10.0/Bridge.dll --probe "$catalog"
 ```
 
 Select one account from the probe. Replace 1 with its ID. Leave this command
 running while the client synchronizes.
 
 ```sh
-dotnet bridge/bin/Release/net10.0/Bridge.dll "$catalog" 1 --reconstruct
+dotnet src/bridge/bin/Release/net10.0/Bridge.dll "$catalog" 1 --reconstruct
 ```
 
 Omit `--reconstruct` to allow only unchanged MIME. The reader reports eligible and
@@ -526,9 +526,9 @@ to the archive server's IPv4 address. Use static addresses or DHCP reservations.
 Stop the native reader before changing the certificate.
 
 ```sh
-OLK15_LAN_IP="$MAC_IP" python3 init.py --live
+OLK15_LAN_IP="$MAC_IP" python3 -m src.tools.init --live
 docker compose -f compose.live.yaml up -d --force-recreate --wait
-python3 lan.py "$MAC_IP" "$CLIENT_IP"
+python3 -m src.tools.lan "$MAC_IP" "$CLIENT_IP"
 ```
 
 Keep the relay running. Start the reader in another terminal. Configure the
