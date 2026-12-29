@@ -1,22 +1,22 @@
 # Multiple archive readers for the read-only IMAP server
 
-Design • updated 2026-12-29 • [PST pilot](Pst.md)
+Design • updated 2026-12-29 • [PST pilot](Pst.md) • [MSG pilot](Msg.md) • [OLM pilot](Olm.md)
 
-**Status.** Classic Outlook for Mac and offline Unicode PST are implemented as separate .NET executables. Both compile the same `ReaderProtocol.cs` and `ReaderRelay.cs` sources and connect to the format-independent Go provider. OLK15 uses a SQLite UID and retry ledger. PST uses an immutable memory snapshot and an atomic identity manifest. Remaining work is primarily compatibility evidence and PST release readiness, not reader-host extraction.
+**Status.** Classic Outlook for Mac, offline PST and OST, Outlook MSG, and Outlook for Mac OLM are implemented as separate .NET executables. They reference `src/shared/Archive.Shared.csproj` and connect to the format-independent Go provider. OLK15 uses a SQLite UID and retry ledger. PST, MSG and OLM use immutable snapshots and atomic identity manifests. Remaining work includes broader independent-fixture compatibility evidence and release readiness for each reader.
 
 ## Decision and scope
 
 Keep separate reader executables and compiled-in format-specific dependencies. Each deployment selects one archive and exposes one IMAP login. Multiple deployments may run concurrently with distinct endpoints, credentials, certificates and state directories.
 
-This preserves dependency isolation, keeps source files on the reader host and avoids changing protocol 2. EML directories and uncompressed MBOX remain possible future readers. Live PST, OST, writable mailboxes, runtime assembly discovery and a unified cross-archive login are outside the current scope.
+This preserves dependency isolation, keeps source files on the reader host and retains protocol 2 with negotiated extensions. EML directories and uncompressed MBOX remain possible future readers. Live PST/OST synchronization, writable mailboxes, runtime assembly discovery and a unified cross-archive login are outside the current scope.
 
 | Option | Decision |
 |---|---|
-| Separate OLK15 and PST executables sharing protocol and relay sources | Implemented |
+| Separate OLK15, PST, MSG and OLM executables using one shared library | Implemented |
 | Go provider per archive format | Rejected; the Go fixture remains demo-only |
 | Generic module registry, format factory or unified reader CLI | Deferred until a concrete consumer requires it |
 | Dynamically loaded assemblies | Deferred because distribution, trust and versioning requirements are unmet |
-| Shared relay class library | Deferred; linked shared sources currently avoid duplicated implementation without expanding assembly visibility |
+| Shared relay class library | Implemented in `src/shared` |
 | Multiple independent deployments | Implemented; simultaneous operation remains a release gate |
 
 ## Implemented call paths and ownership
@@ -26,23 +26,29 @@ This preserves dependency isolation, keeps source files on the reader host and a
 | Go frontend | `src/server/main.go` selects `fixtureSource` or `remote`. `src/server/session.go` calls `provider.Index()` and `provider.Payload(uint32, item)`. `src/server/provider.go` partitions indexes into folders and shares resolved bindings for unresolved items. |
 | OLK15 entry point | `src/bridge/Program.cs` opens the ledger, constructs `TestMailbox` or `Mailbox`, primes the index and calls `ReaderRelay.RunAsync`. Construction remains in this composition root. |
 | PST entry point | `src/pst/Program.cs` constructs and owns `PstMailbox`, performs probe or manifest binding, then calls `ReaderRelay.RunAsync` for `serve`. |
-| Shared relay | `src/bridge/ReaderRelay.cs` owns outbound pinned TLS, protocol negotiation, framing, reconnects and serialized mailbox operations. It resolves optional `ILiveMailbox` once while reading mutable capabilities on demand. |
-| Mailbox contracts | `src/bridge/ReaderProtocol.cs` defines `IMailbox` and `ILiveMailbox`. `Mailbox` implements live recovery and diagnostics; `TestMailbox` and `PstMailbox` implement the base contract. Callers retain resource ownership. |
-| Outlook catalog | `Mailbox.ReadCatalogAsync` uses `MacCatalogCapture`, `ProfileCatalog`, preparation, file pinning, eligibility and ledger publication. Account selection, source policy and OLK15 folder naming stay inside OLK15. |
-| Outlook content | `Mailbox.FetchAsync` coordinates timed reads, source candidates, native or cached recovery, attachment discovery, retry classification and publication. Parser code has no IMAP interface dependency. |
+| MSG entry point | `src/msg/Program.cs` constructs `MsgMailbox` for one file or a directory tree, performs probe or manifest binding, then calls `ReaderRelay.RunAsync` for `serve`. |
+| OLM entry point | `src/olm/Program.cs` constructs `OlmMailbox` from a pinned archive, performs probe or manifest binding, then calls `ReaderRelay.RunAsync` for `serve`. |
+| Shared relay | `src/shared/ReaderRelay.cs` owns outbound pinned TLS, protocol negotiation, framing, reconnects and serialized mailbox operations. It resolves optional `ILiveArchiveReader` once while reading mutable capabilities on demand. |
+| Mailbox contracts | `src/shared/IArchiveReader.cs` defines `IArchiveReader` and `ILiveArchiveReader`. `Mailbox` implements live recovery and diagnostics; `TestMailbox`, `PstMailbox`, `MsgMailbox` and `OlmMailbox` implement the base contract. Callers retain resource ownership. |
+| Outlook catalog | `Olk15.Profile.LiveProfile.ReadCatalogAsync` captures the catalog and calculates fingerprints. The library owns file pinning and eligibility. The adapter maps records to IMAP folders and publishes through the ledger. |
+| Outlook content | `LiveProfile.Read` handles guarded reads, native and cached reconstruction and attachment discovery. `Mailbox.FetchAsync` applies timeouts, retry policy and verification against published bindings. |
 | OLK15 persistence | `Ledger` and its retry partials own catalog/account binding, UID allocation, verification evidence, revision mappings and retry state. |
 | PST persistence | `PstMailbox.Bind` owns archive and renderer binding, validity, arrival, ordered descriptors and the manifest. No PST SQLite inventory exists. |
-| Parser sources | `src/bridge/Reader` and `src/bridge/Profile` retain the local adaptations described in `THIRD-PARTY-NOTICES.md`. Standalone parser builds remain independent of IMAP. |
+| MSG persistence | `MsgMailbox.Bind` owns the ordered source digest list, renderer binding, validity, arrival, path-ranked UIDs and the manifest. |
+| OLM persistence | `OlmMailbox.Bind` owns the archive and renderer binding, validity, arrival, source-item-ranked UIDs and the manifest. |
+| Parser sources | The Olk15.Reader repository owns both OLK15 libraries. Only the OLK15 adapter references them. The Go demo reads an already materialized MIME fixture. Clients may use `$Archive*` or legacy `$Olk15*` recovery keywords. |
 
 Mail-Archiver is an interoperability consumer, not part of the reader architecture. Validate it through ordinary IMAP synchronization without importing its provider or queue abstractions into the reader.
 
 ## Mailbox and generation contracts
 
-Retain the existing small interfaces until another implementation demonstrates a concrete need for more abstraction.
+The executables compile their adapters from `src/adapters/{olk15,pst,msg,olm}`. The MSG adapter also uses the PST adapter’s MAPI renderer. The shared assembly has no parser dependencies.
 
-- `IMailbox.IndexAsync()` returns immutable generation JSON and reuses the same array instance while unchanged. Conditional index responses rely on reference identity.
-- `IMailbox.FetchAsync()` returns nonempty MIME bytes on success. Empty memory represents stale or unavailable content; live OLK15 can additionally supply classified failure frames.
-- `ILiveMailbox` adds `Validity`, scheduling, degraded state, diagnostics, status, issue frames and classified failure details. PST and test-data readers do not advertise these capabilities.
+- `IArchiveReader.Info` identifies the reader, executable version and format. The relay samples `Status` without disk access. Counts describe the published generation. Optional progress describes a separate phase of work.
+
+- `IArchiveReader.IndexAsync()` returns immutable generation JSON and reuses the same array instance while unchanged. Conditional index responses rely on reference identity.
+- `IArchiveReader.FetchAsync()` returns nonempty MIME bytes on success. Empty memory represents stale or unavailable content; live OLK15 can additionally supply classified failure frames.
+- `ILiveArchiveReader` adds `Validity`, scheduling, degraded state, diagnostics, retry status, issue frames and classified failure details. PST, MSG, OLM and test-data readers do not advertise these capabilities.
 - The relay serializes mailbox operations. The executable that constructs a mailbox or ledger retains ownership and disposal responsibility.
 - `IndexAsync()` returns published index bytes. Selected folder membership and descriptors remain pinned in the Go session, while unresolved bindings may resolve and recovery markers may change. A conflicting later binding returns stale rather than substituting newer content.
 - Execute OLK15 publication and binding on the single RPC owner. Acknowledge heartbeat requests before refresh work. Tag background results with their generation and discard obsolete results.
@@ -63,6 +69,7 @@ Requests are big-endian `(validity, uid)` pairs. Responses are length-prefixed. 
 | 5 | Diagnostics | Empty | Bounded allowlisted diagnostics |
 | 6 | Progress opt-in | Empty | Enables connection-local progress words during FETCH |
 | 7 | Recovery issue frame | Empty | Returns the frame pinned to the connection's last index, even if a heartbeat advances the live generation |
+| 8 | Reader status | Request only after an index advertises `StatusV1` on this connection | Same snapshot plus optional retry diagnostics |
 
 Preserve these invariants:
 
@@ -93,7 +100,7 @@ Preserve binary node identities, global UID uniqueness and the complete mapping 
 
 A future SQLite inventory is justified only by measured startup or scale limits. It requires either an identity-preserving migration or explicit fresh enrollment and is not part of the current plan.
 
-## PST pilot boundaries
+## PST and OST pilot boundaries
 
 Meziantou.Framework.Email 1.0.4 and MimeKit implement the experimental reader. Their dependencies remain isolated from the default Bridge build. Other PST libraries are alternatives only if concrete fidelity, licensing or feasibility gates fail.
 
@@ -104,7 +111,7 @@ The current pilot provides these guarantees and limitations:
 - Uses flat hexadecimal folder names and an empty synthetic INBOX. It does not preserve the original folder hierarchy or confirm a default inbox mapping.
 - Reports aggregate accepted, unsupported, conversion-failure and search-folder counts. It does not yet provide a complete per-message exclusion report.
 - Reconstructs supported MIME conservatively. It does not certify original message bytes, signature validity or complete recovery of protected, embedded or unsupported content.
-- Implements only `IMailbox`; it has no live degraded state, background retries or detailed recovery diagnostics.
+- Implements only `IArchiveReader`; it has no live degraded state, background retries or detailed recovery diagnostics.
 - Uses bounded MIME buffers and archive/item limits, but synchronous parser execution is not cancelled by an RPC timeout.
 
 Distinguish transport deadlines from parser and shutdown guarantees. OLK15 has timed reads and tracked unfinished work; Go applies a 90-second RPC deadline. A transport timeout does not prove that parser execution stopped, and an unconditional drain could make shutdown unbounded. Larger archives, process isolation and stronger cancellation require separate measurements and design.
@@ -136,7 +143,7 @@ Keep these gates and extend coverage for:
 
 Consider operation-local fetch results or shared validation when duplication or mutable failure state causes a concrete defect. Preserve protocol transcripts and identity fixtures during any extraction.
 
-Defer a generic module registry, unified CLI, broad health/retry interface splitting, `IAsyncDisposable`, shared relay assembly, PST SQLite inventory and streaming parser abstraction until a consumer and measurable benefit exist.
+Defer a generic module registry, unified CLI, broad health/retry interface splitting, `IAsyncDisposable`, PST SQLite inventory and streaming parser abstraction until a consumer and measurable benefit exist.
 
 ## Deployment and rollback
 
@@ -144,7 +151,9 @@ Keep current deployment commands and state layouts:
 
 - OLK15 uses the existing desktop launcher, `OLK15_DESKTOP_LEDGER`, `OLK15_BRIDGE_PORT` and `OLK15_DESKTOP_RECONNECT` behavior.
 - PST uses `Pst probe`, `Pst bind` and `Pst serve`, `python3 -m src.tools.init --pst INSTANCE` and `compose.pst.yaml`.
-- Preserve instance-specific state roots, relay and IMAPS ports, certificates and locks. PST owns `reader.lock`; OLK15 desktop and test-data modes retain their existing lock scopes.
+- MSG uses `Msg probe`, `Msg bind` and `Msg serve`, `python3 -m src.tools.init --msg INSTANCE` and `compose.msg.yaml`.
+- OLM uses `Olm probe`, `Olm bind` and `Olm serve`, `python3 -m src.tools.init --olm INSTANCE` and `compose.olm.yaml`.
+- Preserve instance-specific state roots, relay and IMAPS ports, certificates and locks. PST, MSG and OLM own their instance `reader.lock`; OLK15 desktop and test-data modes retain their existing lock scopes.
 - Mount only each deployment's server configuration in its container. Do not share writable state or credentials between instances.
 
 For OLK15 rollback, use its documented stopped-ledger procedure. For PST rollback, stop only the affected instance and retain its manifest for diagnosis. Never point a PST client at an OLK15 ledger or replace an incompatible PST manifest in place.
@@ -160,8 +169,12 @@ Run the existing executable gates with generated data:
 | Recovery and publication | `dotnet run --project tests/Recovery -c Release` |
 | OLK15 integration | `make integration` |
 | Demo fixture | `make up`, `make smoke`, then `make down` |
-| Generated PST regression | `make test-pst` |
+| Generated and native PST/OST regression | `make test-pst` |
 | PST Docker restart | `make integration-pst` |
+| Generated and native MSG regression | `make test-msg` |
+| MSG Docker restart | `make integration-msg` |
+| Native OLM regression | `make test-olm` |
+| OLM Docker restart | `make integration-olm` |
 | Simultaneous reader isolation | `make test-multi-reader` |
 | External PST fixture | `make test-external-pst PST_FIXTURE=/path/to/archive.pst` |
 

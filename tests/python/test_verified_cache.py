@@ -117,6 +117,8 @@ def exercise(root, container, home, part):
                     assert client.uid("FETCH", failed, "(BODY.PEEK[])")[0] == "NO"
                     assert client.uid("SEARCH", None, "KEYWORD", "$Olk15MissingPart")[1] == [failed]
                     status, flags = client.uid("FETCH", failed, "(FLAGS)")
+                    assert b"$ArchiveError" in flags[0] and b"$ArchiveMissingPart" in flags[0]
+                    assert client.uid("SEARCH", None, "KEYWORD", "$ArchiveMissingPart")[1] == [failed]
                     assert status == "OK" and b"$Olk15Error" in flags[0] and b"$Olk15MissingPart" in flags[0]
                 elif phase == "warm":
                     assert previous == found

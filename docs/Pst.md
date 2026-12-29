@@ -1,6 +1,6 @@
-# Offline PST pilot
+# Offline PST and OST pilot
 
-Use a trusted, closed Unicode PST on the Mac. This experimental reader reconstructs MIME from Outlook properties. Keep the original archive. It cannot certify original message bytes, signatures or complete recovery. Use an isolated IMAP account for evaluation.
+Use a trusted, closed Unicode or ANSI PST, or an OST including the Unicode4K format, on the Mac. This experimental reader reconstructs MIME from Outlook properties. Keep the original archive. It cannot certify original message bytes, signatures or complete recovery. Use an isolated IMAP account for evaluation.
 
 ## Provision one archive
 
@@ -34,7 +34,7 @@ The pst-v2 mapping includes the published UID, arrival time and UIDVALIDITY. Ear
 ## Limits and failure behavior
 
 - The reader loads the entire file into private memory, verifies a second read, and retains that snapshot until exit. A file changed on disk cannot change the active view. Every startup re-renders the complete inventory. Budget memory beyond the file size for parser objects, MIME and attachments. Only use small archives. The pilot caps the file at 512 MiB, ordinary items at 100,000, folders at 10,000, depth at 64, attachments per message at 1,024, wire messages at 64 MiB and the index at 32 MiB. These limits do not bound total process memory.
-- Only ordinary IPM.Note items with supported by-value attachments are candidates. Search folders and associated hidden records are outside the inventory. Non-mail, protected classes, embedded messages, linked attachments and RTF-only messages are excluded conservatively. Protected-content detection is incomplete. Check dates, addresses, formatting, attachments and coverage independently. Password-protected files, OST and ANSI PST are unsupported.
+- Only ordinary IPM.Note items with supported by-value attachments are candidates. Search folders and associated hidden records are outside the inventory. Non-mail, protected classes, embedded messages, linked attachments and RTF-only messages are excluded conservatively. Protected-content detection is incomplete. Check dates, addresses, formatting, attachments and coverage independently. Password-marked PST files are unsupported. A readable OST may carry the legacy offline-store password-hash property; that property alone does not block an offline snapshot.
 - Reconstruction fills missing address, threading and message ID fields from parsed transport headers. Sent time uses MAPI submission time, then the transport Date, then delivery time. Items with no usable timestamp or malformed required fallback fields are excluded. Protected MIME detection uses media types, ignoring subject text and filenames.
 - A per-instance manifest stores hashes, renderer identity, UIDVALIDITY and first publication time. It contains no messages. UIDs are the global ranks of sorted folder and message node IDs. The digest of this ordered mapping includes the published validity, UIDs, arrivals, rendered digests, sizes, folders and sent times. FETCH renders again and verifies the binding. No MIME spool is created.
 - Keep the private instance directory intact. A missing, corrupt or incompatible manifest prevents serving. A changed archive, renderer, runtime version or rendered mapping requires a fresh instance, client account and full sync. Never delete or regenerate state in place to force a match.
@@ -51,4 +51,4 @@ Kimi contributed the atomic manifest approach and reviewed the PST module. The r
 | Later render errors | Return stale for expected conversion or read failures and verify the whole wire digest. Retain the snapshot without keeping a second cache of rendered bodies. |
 | Timestamp interpretation | Convert local times to UTC and assume UTC only for unspecified MAPI times. |
 
-The tests use Meziantou's writer to create the input. They cover transport and consistency, but a reader and writer from the same package may share assumptions. Test independently exported Outlook archives before relying on coverage.
+Generated tests use Meziantou's writer and cover transport and consistency. The native Outlook 16.0.20625.20174 corpus in `tests/NativeOutlook` adds independent PST evidence for Unicode text, HTML, duplicate inline and regular attachment payloads, and conservative exclusions. Its native Unicode4K OST is checked against the pinned pst-extractor parser for seven subjects and 17 exact attachment payloads. Broader independently exported Outlook archives remain useful for compatibility coverage.

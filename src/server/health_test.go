@@ -246,3 +246,99 @@ func TestConcurrentIndexPublication(t *testing.T) {
 		t.Fatal("lost generation")
 	}
 }
+
+func TestReaderStatusNegotiation(t *testing.T) {
+	var r remote
+	for _, modern := range []bool{true, false} {
+		c, peer := net.Pipe()
+		r.attach(c)
+		if r.statusV1 {
+			t.Fatal("status carried across reconnect")
+		}
+		raw, _ := json.Marshal(index{Version: 2, Validity: 1, Next: 1, StatusV1: modern, Conditional: true})
+		go func() {
+			defer peer.Close()
+			op, reply := uint64(5), "generation=1 validation_age_seconds=1 degraded=0"
+			if modern {
+				op, reply = 8, snapshotJSON
+			}
+			for i, data := range [][]byte{raw, []byte(reply)} {
+				var req uint64
+				if binary.Read(peer, binary.BigEndian, &req) != nil || i == 0 && req > 1 || i == 1 && req != op {
+					return
+				}
+				binary.Write(peer, binary.BigEndian, uint32(len(data)))
+				peer.Write(data)
+			}
+		}()
+		if _, err := r.Index(); err != nil || r.statusV1 != modern {
+			t.Fatal(err)
+		}
+		r.mu.Lock()
+		_, ok := r.diagnostics()
+		r.mu.Unlock()
+		if ok {
+			t.Fatal("busy reader returned current snapshot")
+		}
+		data, ok := r.diagnostics()
+		var response diagnosticResponse
+		if !ok || json.Unmarshal(data, &response) != nil || (response.Status != nil) != modern ||
+			(response.Counters != nil) == modern || len(data) >= 1024 {
+			t.Fatal(string(data))
+		}
+		c.Close()
+	}
+}
+
+func TestBusyDiagnosticCache(t *testing.T) {
+	raw := snapshotJSON[:len(snapshotJSON)-1] + `,"diagnostics":"generation=1 validation_age_seconds=4 degraded=0 active=3"}`
+	r := scriptedReader(t, []byte(raw), 0)
+	r.statusV1 = true
+	r.mu.Lock()
+	done := make(chan struct{})
+	go func() { r.refreshDiagnostics(); close(done) }()
+	data, ok := r.diagnostics()
+	r.mu.Unlock()
+	if ok {
+		t.Fatal("did not expect snapshot before first sample", string(data))
+	}
+	<-done
+	last := r.lastDiagnostics.Load()
+	if last == nil {
+		t.Fatal("no sample")
+	}
+	r.lastDiagnostics.Store(&diagnosticSample{response: last.response, at: time.Now().Add(-7 * time.Second)})
+	r.mu.Lock()
+	data, ok = r.diagnostics()
+	var result diagnosticResponse
+	if !ok || len(data) >= 1024 || json.Unmarshal(data, &result) != nil || result.Cached == nil || !*result.Cached || result.SampleAgeSeconds == nil || *result.SampleAgeSeconds < 7 || result.Status == nil || result.Info == nil || result.Counters["active"] != 3 {
+		t.Fatal(string(data))
+	}
+	r.status.Store(&healthSample{readerReady, time.Now().Add(-3 * healthInterval)})
+	if data, ok = r.diagnostics(); ok || r.healthStatus(time.Now()) != readerUnavailable {
+		t.Fatal("stale health", string(data))
+	}
+	r.mu.Unlock()
+	c, peer := net.Pipe()
+	defer c.Close()
+	defer peer.Close()
+	r.attach(c)
+	if r.lastDiagnostics.Load() != nil {
+		t.Fatal("cache crossed reader connection")
+	}
+}
+
+func TestFreshAndDisconnectedDiagnostics(t *testing.T) {
+	r := scriptedReader(t, []byte("generation=1 validation_age_seconds=4 degraded=0 active=3"), 0)
+	data, ok := r.diagnostics()
+	var result diagnosticResponse
+	if !ok || json.Unmarshal(data, &result) != nil || result.Cached == nil || *result.Cached || result.SampleAgeSeconds == nil || *result.SampleAgeSeconds != 0 {
+		t.Fatal(string(data))
+	}
+	r.mu.Lock()
+	r.disconnectLocked(r.conn, "test", time.Now(), io.EOF)
+	r.mu.Unlock()
+	if r.lastDiagnostics.Load() != nil {
+		t.Fatal("retained disconnected sample")
+	}
+}

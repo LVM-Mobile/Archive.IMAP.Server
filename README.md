@@ -1,12 +1,22 @@
-Simple IMAP Server to access email archive right from stored file.
+# Archive.IMAP.Server
+
+A read-only IMAPS gateway for mail archives. Each deployment connects one reader to the Go server. Mail-Archiver and other IMAP clients use the same endpoint.
+
 Supported formats:
 - Outlook 2016 for Macos (SQLite with OLK15 messages)
-- [Offline Unicode PST pilot](docs/Pst.md) through a separate .NET reader, up to 512 MiB.
+- [Offline PST and OST pilot](docs/Pst.md) for Unicode, ANSI and Unicode4K files through a separate .NET reader, up to 512 MiB.
+- [Outlook MSG pilot](docs/Msg.md) for one message file or a directory tree, through a separate .NET reader.
+- [Outlook for Mac OLM pilot](docs/Olm.md) through a separate .NET reader, verified with a native Outlook export.
 
-The instructions below cover the OLK15 reader.
+## Reader architecture
 
+The Go server handles IMAP sessions. Each .NET executable owns its adapter in `src/adapters` and references the protocol and relay in `src/shared`. The OLK15 adapter uses the external Olk15.Profile and Olk15.Reader libraries for catalog access and message decoding. Deploy the entire reader build output, including `Archive.Shared.dll`. See the [reader contracts](docs/MultiReaderPlan.md) and run `make test-readers` to check all four implementations.
 
-# Olk15.IMAP
+Run `docker exec <container> /imap reader-status --json` to inspect the connected reader. After the first negotiated index, `info` identifies the reader and `status` reports its generation, activity and counts. A null count means unknown. Failed conversions are included in unsupported items. Progress, when available, covers one phase of work. Initial scans before connection are invisible to the server. During a busy fetch, `cached: true` identifies the last snapshot and `sample_age_seconds` reports its age. The top-level health state is checked independently.
+
+The desktop launcher accepts `ARCHIVE_PROFILE_ROOT`, `ARCHIVE_ACCOUNT_ID`, `ARCHIVE_USERNAME` and `ARCHIVE_RECONSTRUCT` in preference to the corresponding `OLK15_*` settings. Both read-only settings must be true when supplied. Recovery keywords support both `$Archive*` and `$Olk15*` names.
+
+## OLK15 setup
 
 A local, read-only IMAP bridge for **classic Outlook for Mac**. A native .NET reader
 opens OLK15 files on demand. A Go server in Docker exposes verified messages over
@@ -28,7 +38,35 @@ should persist message bodies and attachments.
 - A trusted classic profile with a populated Mail table, Folders, Blocks and
   Mail_OwnedBlocks. Grant the reader only the file access it needs. Never run as root.
 
-Run commands from the repository root. No sibling repository is required.
+Run commands from the repository root. The Go frontend, demo, PST, MSG and OLM
+builds are independent of the OLK15 libraries.
+
+### Build the OLK15 adapter
+
+By default `dotnet build src/bridge -c Release` references the sibling
+`../Olk15.Reader/src/Olk15.Profile` project. Set the environment variable
+`Olk15Root` to an absolute checkout path for a different layout. Both libraries
+are built automatically. Keep the entire build output together when deploying.
+
+For a standalone build, create a local feed in the reader checkout.
+
+```sh
+dotnet pack src/Olk15.Reader -c Release -o artifacts/bridge
+dotnet pack src/Olk15.Profile -c Release -o artifacts/bridge
+```
+
+Copy both `1.2.0-preview.3` packages to the build host. From this repository run
+
+```sh
+export Olk15PackageDir=/absolute/path/to/bridge-feed
+dotnet build src/bridge -c Release
+dotnet run --project tests/Recovery -c Release
+```
+
+Use a new version for each changed package pair. NuGet may reuse cached packages
+by identity. Unset `Olk15PackageDir` to return to source builds. The OLK15
+adapter is the only reader that consumes these packages. IMAP clients, including
+mail-archiver, communicate with the Go frontend through IMAPS.
 
 ## Try the demonstration
 
@@ -39,7 +77,7 @@ dotnet run --file src/tools/Interop.cs
 make down
 ```
 
-The demo uses one synthetic message and a binary attachment on 127.0.0.1:19993.
+The demo uses one pinned synthetic MIME file (`demo.eml`) and a binary attachment on 127.0.0.1:19993.
 Its credentials are separate from live mode. The smoke test briefly changes
 the synthetic input to check stale-read denial. Do not mount real files here.
 
@@ -572,6 +610,10 @@ See [architecture and implementation status](docs/VirtualImapPlan.md) and
 
 ## Development checks
 
+`make test-server` runs the Go checks independently. `make test-olk15` builds
+the adapter, runs the ledger and protocol checks, and tests the generated
+fixture on macOS. Run both and exercise IMAP end to end with
+
 ```sh
 make test
 make integration
@@ -581,3 +623,10 @@ The integration test creates an isolated Docker container, ephemeral credentials
 a generated two-account profile and a running SQLite writer. It runs the native
 reader twice, checks exact attachment bytes, isolation, UID stability and stale
 revision handling, then removes the container. No personal mailbox is required.
+
+## License
+
+The project source code is available under the [MIT License](LICENSE).
+Third-party dependencies and test fixtures retain their own licensing and
+notices. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), `licenses/`, and
+the fixture provenance files for details.

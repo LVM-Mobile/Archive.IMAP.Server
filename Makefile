@@ -8,10 +8,19 @@ up: build
 build:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -ldflags="-s -w" -o .local/bin/imap ./src/server
 
-test:
+.PHONY: test-server test-olk15 test-readers
+test-readers: test-olk15 test-pst test-msg test-olm
+
+test: test-server test-olk15
+
+test-server:
 	go vet ./...
 	go test -race ./...
+
+test-olk15:
 	dotnet build src/bridge -c Release
+	dotnet run --project tests/Recovery -c Release
+	python3 -m unittest tests.python.test_fixture_reader
 
 smoke:
 	python3 -m tests.python.smoke
@@ -72,3 +81,21 @@ test-external-pst: build
 	dotnet build tests/Pst -c Release
 	docker compose -f compose.live.yaml build
 	python3 -m tests.Pst.external "$(PST_FIXTURE)"
+
+.PHONY: test-msg integration-msg
+test-msg:
+	dotnet run --project tests/Msg -c Release
+
+integration-msg: build test-msg
+	dotnet build src/msg -c Release
+	dotnet build tests/Msg -c Release
+	python3 tests/Msg/integration.py
+
+.PHONY: test-olm integration-olm
+test-olm:
+	dotnet run --project tests/Olm -c Release
+
+integration-olm: build test-olm
+	dotnet build src/olm -c Release
+	dotnet build tests/Olm -c Release
+	python3 tests/Olm/integration.py

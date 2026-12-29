@@ -12,9 +12,7 @@ import (
 
 func TestNoStalePayload(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fixture")
-	buf := make([]byte, 44)
-	copy(buf[32:], "crSM")
-	copy(buf[40:], "test")
+	buf := []byte("test")
 	write := func() {
 		if err := os.WriteFile(path, buf, 0600); err != nil {
 			t.Fatal(err)
@@ -25,7 +23,7 @@ func TestNoStalePayload(t *testing.T) {
 	if b, err := src.Read(); err != nil || string(b) != "test" {
 		t.Fatal("missing initial source")
 	}
-	buf[43] = 'X'
+	buf[3] = 'X'
 	write()
 	if b, err := src.Read(); err == nil || b != nil {
 		t.Fatal("accepted revised source")

@@ -7,11 +7,25 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../shared/Archive.Shared.csproj" />
+    <Compile Include="../adapters/olk15/*.cs" />
     <InternalsVisibleTo Include="Recovery" />
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
-    <PackageReference Include="AngleSharp" Version="1.7.1" />
-    <PackageReference Include="MimeKit" Version="4.17.0" />
-    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.11" />
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
   </ItemGroup>
+  <PropertyGroup>
+    <Olk15Version>1.2.0-preview.3</Olk15Version>
+    <Olk15Root Condition="'$(Olk15Root)' == ''">$(MSBuildThisFileDirectory)../../../Olk15.Reader</Olk15Root>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Olk15PackageDir)' == ''">
+    <ProjectReference Include="$(Olk15Root)/src/Olk15.Profile/Olk15.Profile.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Olk15PackageDir)' != ''">
+    <PackageReference Include="Olk15.Profile" Version="[$(Olk15Version)]" />
+    <PackageReference Include="Olk15.Reader" Version="[$(Olk15Version)]" />
+  </ItemGroup>
+  <Target Name="CheckOlk15Dependencies" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(Olk15PackageDir)' == '' and !Exists('$(Olk15Root)/src/Olk15.Profile/Olk15.Profile.csproj')"
+           Text="Set Olk15Root to the Olk15.Reader checkout or Olk15PackageDir to the local package feed. See README.md." />
+    <Error Condition="'$(Olk15PackageDir)' != '' and (!Exists('$(Olk15PackageDir)/Olk15.Profile.$(Olk15Version).nupkg') or !Exists('$(Olk15PackageDir)/Olk15.Reader.$(Olk15Version).nupkg'))"
+           Text="The local feed must contain both Olk15.Profile and Olk15.Reader $(Olk15Version) packages." />
+  </Target>
 </Project>

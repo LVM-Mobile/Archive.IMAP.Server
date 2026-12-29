@@ -171,6 +171,9 @@ func TestRecoveryKeywords(t *testing.T) {
 	}
 	search([]imap.Flag{"$olk15error", "$Olk15MissingPart"}, nil, 1)
 	search(nil, []imap.Flag{recoveryError}, 2)
+	search([]imap.Flag{"$ArchiveError", "$archiveMissingPart"}, nil, 1)
+	search([]imap.Flag{"$ArchiveChanged"}, []imap.Flag{"$ArchiveError", "$Olk15Error"}, 1)
+	search([]imap.Flag{"$Archiveuntrusted"}, nil, 0)
 	search([]imap.Flag{"$Olk15Changed"}, []imap.Flag{recoveryError}, 1)
 	m := s.view.Items[0]
 	m.setIssue("Busy")
@@ -219,7 +222,7 @@ func TestIssueFrameGeneration(t *testing.T) {
 			t.Fatal(err)
 		}
 		flags := idx.folders["test"].Items[0].flags()
-		if want == "" && len(flags) != 0 || want != "" && (len(flags) != 2 || string(flags[1]) != want) {
+		if want == "" && len(flags) != 0 || want != "" && (len(flags) != 4 || string(flags[3]) != want) {
 			t.Fatalf("flags %v, want %q", flags, want)
 		}
 	}

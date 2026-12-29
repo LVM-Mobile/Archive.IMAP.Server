@@ -39,7 +39,7 @@ func (r *remote) retryStats() string {
 	return string(data)
 }
 
-func listenReaderStatus(reader *remote) error {
+func listenReaderStatus(reader *remote, desktop bool) error {
 	listener, err := net.Listen("tcp", readerStatusAddress)
 	if err != nil {
 		return err
@@ -47,6 +47,9 @@ func listenReaderStatus(reader *remote) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) {
 		status := reader.healthStatus(time.Now())
+		if !desktop {
+			status = reader.readiness()
+		}
 		if status != readerReady {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
@@ -60,11 +63,6 @@ func listenReaderStatus(reader *remote) error {
 		}
 		fmt.Fprintln(w, string(data))
 	})
-	go func() {
-		for range time.Tick(healthInterval / 2) {
-			reader.readiness()
-		}
-	}()
 	mux.HandleFunc("GET /retries", func(w http.ResponseWriter, _ *http.Request) {
 		stats := reader.retryStats()
 		if stats == "" {
@@ -73,10 +71,22 @@ func listenReaderStatus(reader *remote) error {
 		}
 		fmt.Fprintln(w, stats)
 	})
+	if desktop {
+		go func() {
+			for range time.Tick(time.Minute) {
+				if stats := reader.retryStats(); stats != "" {
+					log.Printf("reader stage=retries %s", stats)
+				}
+			}
+		}()
+	}
 	go func() {
-		for range time.Tick(time.Minute) {
-			if stats := reader.retryStats(); stats != "" {
-				log.Printf("reader stage=retries %s", stats)
+		for range time.Tick(healthInterval / 2) {
+			// A heartbeat can trigger expensive publication on the reader
+			// after its reply. Sample before sending that heartbeat.
+			reader.refreshDiagnostics()
+			if desktop {
+				reader.readiness()
 			}
 		}
 	}()
@@ -106,22 +116,25 @@ func checkReaderStatus(endpoint string) bool {
 }
 
 func desktopSettings() string {
-	root := os.Getenv("OLK15_PROFILE_ROOT")
+	key, root := desktopSetting("PROFILE_ROOT")
 	if !path.IsAbs(root) || path.Clean(root) == "/" || strings.IndexFunc(root, unicode.IsControl) >= 0 {
-		log.Fatal("Set OLK15_PROFILE_ROOT to the absolute Mac profile Data directory")
+		log.Fatal("Set " + key + " to an absolute source directory")
 	}
-	if value := os.Getenv("OLK15_ACCOUNT_ID"); value != "" {
+	if key, value := desktopSetting("ACCOUNT_ID"); value != "" {
 		id, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || id < 1 || strconv.FormatInt(id, 10) != value {
-			log.Fatal("OLK15_ACCOUNT_ID must be a positive integer")
+			log.Fatal(key + " must be a positive integer")
 		}
 	}
-	if v := os.Getenv("OLK15_RECONSTRUCT"); v != "true" && v != "false" {
-		log.Fatal("OLK15_RECONSTRUCT must be true or false")
+	if key, v := desktopSetting("RECONSTRUCT"); v != "true" && v != "false" {
+		log.Fatal(key + " must be true or false")
 	}
-	name := os.Getenv("OLK15_USERNAME")
+	return validUsername(desktopSetting("USERNAME"))
+}
+
+func validUsername(key, name string) string {
 	if name == "" || strings.TrimSpace(name) != name || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		log.Fatal("Invalid OLK15_USERNAME")
+		log.Fatal("Invalid " + key)
 	}
 	return name
 }

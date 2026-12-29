@@ -18,7 +18,7 @@ expected = {uid+1: digest.lower() for uid, digest in ledger.execute(
 validity = ledger.execute("SELECT validity FROM test_generation WHERE id=1").fetchone()[0] if ledger.execute(
     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_generation'").fetchone() else 1
 ledger.close()
-expected[1] = hashlib.sha256((home / "source/demo.olk15MsgSource").read_bytes()[40:]).hexdigest()
+expected[1] = hashlib.sha256((home / "source/demo.eml").read_bytes()).hexdigest()
 seen = set()
 native_ids, cache_ids = set(), set()
 total = 0

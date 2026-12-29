@@ -37,9 +37,17 @@ def run():
             with bridge(root) as (conn, initial):
                 validity = initial["Validity"]
                 ids = [row["Uid"] for row in initial["Items"]]
+                assert initial["StatusV1"]
+                snapshot = json.loads(request(conn, 0, 8))
+                assert snapshot["version"] == 1 and snapshot["info"]["format"] == "OLK15"
+                counts = snapshot["status"]["counts"]
+                assert counts["published"] == len(ids) and counts["total"] is None
+                assert counts["verified"] == sum(row["State"] == "verified" for row in initial["Items"])
                 assert initial["HealthV1"] and request(conn, 0, 6) == b"\x82"
                 body = request(conn, validity, ids[0])
                 assert body
+                after = json.loads(request(conn, 0, 8))
+                assert after["status"]["counts"]["verified"] > counts["verified"]
                 assert request(conn, 0, 1) == b"\x01"
                 assert b"generation=" not in request(conn, 0, 3)
                 diagnostics = request(conn, 0, 5)

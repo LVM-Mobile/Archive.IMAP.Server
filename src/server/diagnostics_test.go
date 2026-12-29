@@ -46,3 +46,46 @@ func TestParseRetryCounters(t *testing.T) {
 		})
 	}
 }
+
+const snapshotJSON = `{"version":1,"info":{"name":"Snapshot","version":"1.0","format":"MSG"},"status":{"state":"Ready","activity":"Idle","generation":1,"counts":{"published":3,"verified":3,"unsupported":2,"failed":1,"total":5}}}`
+
+func TestSnapshotValidation(t *testing.T) {
+	for _, bad := range []string{
+		strings.Replace(snapshotJSON, "MSG", "/private/data", 1),
+		strings.Replace(snapshotJSON, "Ready", "Unknown", 1),
+		strings.Replace(snapshotJSON, "Idle", "private path", 1),
+		strings.Replace(snapshotJSON, "published\":3", "published\":2", 1),
+		strings.Replace(snapshotJSON, "failed\":1", "failed\":3", 1),
+		strings.Replace(snapshotJSON, "total\":5", "total\":2", 1),
+		strings.Replace(snapshotJSON, "generation\":1", "generation\":0", 1),
+		strings.Replace(snapshotJSON, "version\":1", "version\":2", 1),
+		snapshotJSON + strings.Repeat(" ", 1025-len(snapshotJSON)),
+	} {
+		if _, _, _, ok := parseStatusFrame([]byte(bad)); ok {
+			t.Fatal("accepted invalid snapshot")
+		}
+	}
+	if _, _, _, ok := parseStatusFrame([]byte(snapshotJSON + strings.Repeat(" ", 1024-len(snapshotJSON)))); !ok {
+		t.Fatal("rejected 1024-byte frame")
+	}
+}
+
+func TestOptionalCountersCannotInvalidateSnapshot(t *testing.T) {
+	for _, extra := range []string{"private=1", "generation=2 degraded=0 validation_age_seconds=1", "generation=1 degraded=1 validation_age_seconds=1"} {
+		raw := strings.TrimSuffix(snapshotJSON, "}") + `,"diagnostics":"` + extra + `"}`
+		r := scriptedReader(t, []byte(raw), 0)
+		r.statusV1 = true
+		result, ok := r.diagnostics()
+		if !ok || !strings.Contains(string(result), `"counters":null`) || !strings.Contains(string(result), `"published":3`) {
+			t.Fatal(string(result))
+		}
+	}
+}
+
+func TestDesktopSettingAliases(t *testing.T) {
+	t.Setenv("OLK15_USERNAME", "legacy")
+	t.Setenv("ARCHIVE_USERNAME", "generic")
+	if _, value := desktopSetting("USERNAME"); value != "generic" {
+		t.Fatal(value)
+	}
+}

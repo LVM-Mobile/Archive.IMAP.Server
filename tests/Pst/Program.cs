@@ -1,3 +1,4 @@
+using Archive.Shared;
 using Meziantou.Framework.Email.Mapi;
 using Meziantou.Framework.Email.Storage;
 using MimeKit;
@@ -15,16 +16,17 @@ static void Reject<T>(Action action) where T : Exception
     throw new Exception($"Expected {typeof(T).Name}");
 }
 
-static void Generate(string path, bool partial, int count)
+static void Generate(string path, bool partial, int count, PstFormat format = PstFormat.Unicode)
 {
-    using var writer = PstWriter.Create(path);
+    using var writer = PstWriter.Create(path, new PstWriterOptions { Format = format });
     var folder = writer.RootFolder.CreateFolder("Inbox");
     var nested = folder.CreateFolder("Nested");
     for (int i = 0; i < count; i++)
     {
         var item = new MapiMessageBuilder
         {
-            Subject = $"Archive тест {i}", Body = $"Plain {i}", BodyHtml = $"<b>HTML {i}</b>",
+            Subject = format == PstFormat.Ansi ? $"Archive test {i}" : $"Archive тест {i}",
+            Body = $"Plain {i}", BodyHtml = $"<b>HTML {i}</b>",
             SenderEmailAddress = "alice@example.test", InternetMessageId = "<duplicate@example.test>",
             ClientSubmitTime = new DateTime(2020,1,1,0,0,0,DateTimeKind.Utc)
         };
@@ -90,6 +92,187 @@ static async Task CheckCrashRecovery(string archive)
         }
         Require(original.SequenceEqual(File.ReadAllBytes(archive)), "crash test modified source");
         Console.WriteLine($"Interrupted bind recovery passed accepted={accepted}");
+    }
+    finally { dir.Delete(recursive: true); }
+}
+
+static async Task CheckFormat(PstFormat format)
+{
+    var dir = Directory.CreateTempSubdirectory("pst-format-");
+    string name = format == PstFormat.Ansi ? "ANSI PST" : "Unicode4K OST";
+    string subject = format == PstFormat.Ansi ? "Archive test " : "Archive тест ";
+    bool offline = format == PstFormat.Unicode4K;
+    try
+    {
+        var archive = Path.Combine(dir.FullName, offline ? "archive.ost" : "archive.pst");
+        var manifest = Path.Combine(dir.FullName, "manifest.json");
+        Generate(archive, false, 3, format);
+        using (var file = PstFile.Open(archive))
+            Require(file.Format == format && file.IsOfflineFile == offline, $"{name} fixture");
+        var original = File.ReadAllBytes(archive);
+        byte[] initial;
+        using (var box = new PstMailbox(archive))
+        {
+            Require(box.Accepted == 3 && box.Unsupported == 0, $"{name} inventory");
+            box.Bind(manifest, true, false);
+            await ReaderContract.CheckBoundSnapshot(box, box.Accepted, box.Unsupported, box.ConversionFailures);
+            initial = await box.IndexAsync();
+        }
+        Require(original.SequenceEqual(File.ReadAllBytes(archive)), $"{name} source modified");
+        using (var box = new PstMailbox(archive))
+        {
+            box.Bind(manifest, false, false);
+            Require((await box.IndexAsync()).SequenceEqual(initial), $"{name} restart");
+            var generation = JsonSerializer.Deserialize<Generation>(initial)!;
+            foreach (var row in generation.Items)
+            {
+                var wire = (await box.FetchAsync(generation.Validity, row.Uid)).ToArray();
+                Require(wire.Length == row.Size && Convert.ToHexString(SHA256.HashData(wire)) == row.Digest,
+                    $"{name} binding");
+                using var message = MimeMessage.Load(new MemoryStream(wire));
+                Require(message.Subject?.StartsWith(subject) == true &&
+                    message.TextBody?.Contains("Plain") == true && message.HtmlBody?.Contains("HTML") == true,
+                    $"{name} content");
+                using var attachment = new MemoryStream();
+                ((MimePart)message.Attachments.Single()).Content!.DecodeTo(attachment);
+                Require(attachment.ToArray().SequenceEqual(new byte[] { 0, 1, 2, 255 }), $"{name} attachment");
+            }
+            File.WriteAllBytes(archive, [0]);
+            Require(!(await box.FetchAsync(generation.Validity, 1)).IsEmpty, $"{name} snapshot pinned");
+        }
+        Console.WriteLine($"{name} checks passed accepted=3");
+    }
+    finally { dir.Delete(recursive: true); }
+}
+
+static async Task CheckNativeOutlook()
+{
+    var dir = Directory.CreateTempSubdirectory("pst-native-");
+    try
+    {
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "NativeOutlook", "Workshop.pst");
+        var archive = Path.Combine(dir.FullName, "Workshop.pst");
+        var manifest = Path.Combine(dir.FullName, "manifest.json");
+        File.Copy(fixture, archive);
+        var original = File.ReadAllBytes(archive);
+        Require(Convert.ToHexString(SHA256.HashData(original)) ==
+            "32CFEF0E0ECFF51AA079FBB2B8E0C68F6BFFEE5B2CD101B30C696637D0D028A6", "native PST identity");
+        byte[] initial;
+        using (var box = new PstMailbox(archive))
+        {
+            Require(box.Accepted == 3 && box.Unsupported == 8 && box.ConversionFailures == 0,
+                "native PST inventory");
+            box.Bind(manifest, true, true);
+            await ReaderContract.CheckBoundSnapshot(box, box.Accepted, box.Unsupported, box.ConversionFailures);
+            initial = await box.IndexAsync();
+        }
+        Require(original.SequenceEqual(File.ReadAllBytes(archive)), "native PST source modified");
+        using (var box = new PstMailbox(archive))
+        {
+            box.Bind(manifest, false, true);
+            Require((await box.IndexAsync()).SequenceEqual(initial), "native PST restart");
+            var generation = JsonSerializer.Deserialize<Generation>(initial)!;
+            var subjects = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in generation.Items)
+            {
+                var wire = (await box.FetchAsync(generation.Validity, row.Uid)).ToArray();
+                Require(wire.Length == row.Size && Convert.ToHexString(SHA256.HashData(wire)) == row.Digest,
+                    "native PST binding");
+                using var message = MimeMessage.Load(new MemoryStream(wire));
+                subjects.Add(message.Subject ?? "");
+                if (message.Subject == "Stock Łódź 林")
+                    Require(message.TextBody?.Contains("Birch and maple were counted.") == true &&
+                        message.TextBody.Contains("Verify the totals."), "native PST plain body");
+                if (message.Subject == "Workshop nested 3")
+                    Require(message.TextBody?.Contains("Nested level 3") == true, "native PST innermost body");
+                if (message.Subject == "Workshop inline and attached")
+                {
+                    Require(message.HtmlBody?.Contains("Workshop") == true, "native PST HTML body");
+                    var hashes = new List<string>();
+                    foreach (var part in message.BodyParts.OfType<MimePart>().Where(part => !string.IsNullOrEmpty(part.FileName)))
+                    {
+                        using var content = new MemoryStream();
+                        part.Content!.DecodeTo(content);
+                        hashes.Add(Convert.ToHexString(SHA256.HashData(content.ToArray())));
+                    }
+                    hashes.Sort(StringComparer.Ordinal);
+                    Require(hashes.SequenceEqual(new[]
+                    {
+                        "338F86EF6FA0B8112F9E0AE593A04D546CCC124E47846AD86F0E529D0105895A",
+                        "6ED001FADFCBDCAC7E2752BAD50C21E9A362F3069FBAB1D70AB15002976BD65C",
+                        "6ED001FADFCBDCAC7E2752BAD50C21E9A362F3069FBAB1D70AB15002976BD65C"
+                    }), "native PST attachment hashes");
+                }
+            }
+            Require(subjects.SetEquals(["Stock Łódź 林", "Workshop inline and attached", "Workshop nested 3"]),
+                "native PST subjects: " + string.Join(" | ", subjects.Order(StringComparer.Ordinal)));
+        }
+        Console.WriteLine("Native Outlook PST checks passed accepted=3 unsupported=8");
+    }
+    finally { dir.Delete(recursive: true); }
+}
+
+static async Task CheckNativeOst()
+{
+    var dir = Directory.CreateTempSubdirectory("ost-native-");
+    try
+    {
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures", "NativeOutlook");
+        var archive = Path.Combine(dir.FullName, "native.ost");
+        var manifest = Path.Combine(dir.FullName, "manifest.json");
+        File.Copy(Path.Combine(fixtures, "pstextractortest@outlook.com.ost"), archive);
+        var original = File.ReadAllBytes(archive);
+        Require(Convert.ToHexString(SHA256.HashData(original)) ==
+            "DAACD8D441428634E103B7C1E37FE1E5909256CC917551667049B5E84DFCF5F0", "native OST identity");
+        using var observations = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(fixtures, "ost-observations.json")));
+        var expected = observations.RootElement.EnumerateArray().ToDictionary(
+            item => item.GetProperty("subject").GetString()!, item => item, StringComparer.Ordinal);
+        Require(expected.Count == 7, "native OST observations");
+        byte[] initial;
+        using (var box = new PstMailbox(archive))
+        {
+            Require(box.Accepted == 7 && box.Unsupported == 176 && box.ConversionFailures == 0 && box.SearchFolders == 6,
+                "native OST inventory");
+            box.Bind(manifest, true, true);
+            await ReaderContract.CheckBoundSnapshot(box, box.Accepted, box.Unsupported, box.ConversionFailures);
+            initial = await box.IndexAsync();
+        }
+        Require(original.SequenceEqual(File.ReadAllBytes(archive)), "native OST source modified");
+        using (var box = new PstMailbox(archive))
+        {
+            box.Bind(manifest, false, true);
+            Require((await box.IndexAsync()).SequenceEqual(initial), "native OST restart");
+            var generation = JsonSerializer.Deserialize<Generation>(initial)!;
+            var subjects = new HashSet<string>(StringComparer.Ordinal);
+            int attachmentCount = 0;
+            foreach (var row in generation.Items)
+            {
+                var wire = (await box.FetchAsync(generation.Validity, row.Uid)).ToArray();
+                Require(wire.Length == row.Size && Convert.ToHexString(SHA256.HashData(wire)) == row.Digest,
+                    "native OST binding");
+                using var message = MimeMessage.Load(new MemoryStream(wire));
+                string subject = message.Subject ?? "";
+                Require(subjects.Add(subject), "duplicate native OST subject " + subject);
+                Require(expected.TryGetValue(subject, out var observation), "native OST subject " + subject);
+                var actualParts = new List<string>();
+                foreach (var part in message.BodyParts.OfType<MimePart>().Where(part => !string.IsNullOrEmpty(part.FileName)))
+                {
+                    using var content = new MemoryStream();
+                    part.Content!.DecodeTo(content);
+                    var bytes = content.ToArray();
+                    actualParts.Add($"{part.FileName}\n{bytes.Length}\n{Convert.ToHexString(SHA256.HashData(bytes))}");
+                }
+                var expectedParts = observation.GetProperty("attachments").EnumerateArray().Select(part =>
+                    $"{part.GetProperty("name").GetString()}\n{part.GetProperty("length").GetInt32()}\n{part.GetProperty("sha256").GetString()!.ToUpperInvariant()}");
+                Require(actualParts.Order(StringComparer.Ordinal).SequenceEqual(expectedParts.Order(StringComparer.Ordinal)),
+                    "native OST attachments for " + subject);
+                attachmentCount += actualParts.Count;
+            }
+            Require(subjects.SetEquals(expected.Keys) && attachmentCount == 17, "native OST coverage");
+            File.WriteAllBytes(archive, [0]);
+            Require(!(await box.FetchAsync(generation.Validity, 1)).IsEmpty, "native OST snapshot pinned");
+        }
+        Console.WriteLine("Native Outlook OST checks passed accepted=7 unsupported=176 attachments=17");
     }
     finally { dir.Delete(recursive: true); }
 }
@@ -181,6 +364,10 @@ try
     }
     Require(state.SequenceEqual(File.ReadAllBytes(manifest)), "manifest overwritten");
     await CheckCrashRecovery(replacement);
+    await CheckFormat(PstFormat.Ansi);
+    await CheckFormat(PstFormat.Unicode4K);
+    await CheckNativeOutlook();
+    await CheckNativeOst();
     Console.WriteLine("PST tests passed");
 }
 finally { dir.Delete(true); }

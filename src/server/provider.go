@@ -48,6 +48,7 @@ type index struct {
 	Conditional    bool
 	FailureDetails bool
 	HealthV1       bool
+	StatusV1       bool
 	folders        map[string]*index
 	names          []string
 }
@@ -142,13 +143,15 @@ const (
 )
 
 type remote struct {
-	mu        sync.Mutex
-	detailed  bool
-	conn      net.Conn
-	cached    *index
-	committed *index
-	status    atomic.Pointer[healthSample]
-	progress  bool
+	mu              sync.Mutex
+	detailed        bool
+	conn            net.Conn
+	cached          *index
+	committed       *index
+	status          atomic.Pointer[healthSample]
+	lastDiagnostics atomic.Pointer[diagnosticSample]
+	progress        bool
+	statusV1        bool
 }
 
 const healthInterval = 10 * time.Second
@@ -207,10 +210,12 @@ func (r *remote) attach(conn net.Conn) {
 	if r.conn != nil {
 		r.conn.Close()
 	}
+	r.lastDiagnostics.Store(nil)
 	r.cached = nil
 	r.conn = conn
 	r.detailed = false
 	r.progress = false
+	r.statusV1 = false
 	r.setStatus(readerChecking)
 }
 
@@ -273,6 +278,7 @@ func (r *remote) disconnectLocked(conn net.Conn, stage string, started time.Time
 	log.Printf("reader stage=%s duration=%s error=%T", stage, time.Since(started).Round(time.Millisecond), err)
 	conn.Close()
 	if r.conn == conn {
+		r.lastDiagnostics.Store(nil)
 		r.conn = nil
 		r.cached = nil
 		r.setStatus(readerUnavailable)
@@ -424,6 +430,10 @@ func (r *remote) indexLocked() (result *index, err error) {
 		}
 	}
 	idx.partition()
+	if r.statusV1 != idx.StatusV1 {
+		r.lastDiagnostics.Store(nil)
+	}
+	r.statusV1 = idx.StatusV1
 	if idx.Conditional {
 		r.cached = &idx
 		r.committed = &idx

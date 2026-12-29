@@ -2,14 +2,12 @@
 #:property PublishAot=false
 #:package MailKit@4.17.0
 #:package System.Security.Cryptography.Pkcs@10.0.13
-#:project ../bridge/Bridge.csproj
 
 using System.Security.Cryptography.X509Certificates;
 using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Search;
 using MailKit.Security;
-using Olk15.Reader;
 
 using var expected = X509Certificate2.CreateFromPem(File.ReadAllText(".local/server/cert.pem"));
 using var client = new ImapClient();
@@ -58,12 +56,11 @@ var uid = (await inbox.SearchAsync(SearchQuery.DeliveredAfter(DateTime.UnixEpoch
 var summary = (await inbox.FetchAsync(new[] { uid }, MessageSummaryItems.UniqueId |
     MessageSummaryItems.Size | MessageSummaryItems.InternalDate | MessageSummaryItems.Envelope |
     MessageSummaryItems.BodyStructure)).Single();
-using var source = File.OpenRead(".local/source/demo.olk15MsgSource");
-var original = Olk15Item.Read(source);
+var original = File.ReadAllBytes(".local/source/demo.eml");
 using var raw = await inbox.GetStreamAsync(uid);
 using var received = new MemoryStream();
 await raw.CopyToAsync(received);
-if (summary.Size != original.MimePayload.Length || !original.MimePayload.Span.SequenceEqual(received.ToArray()))
+if (summary.Size != original.Length || !original.AsSpan().SequenceEqual(received.ToArray()))
     throw new InvalidDataException("Raw MIME mismatch");
 using var message = await inbox.GetMessageAsync(uid);
 if (message.Attachments.Count() != 1 || summary.Envelope?.Subject != message.Subject)

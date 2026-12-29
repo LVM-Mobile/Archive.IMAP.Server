@@ -1,17 +1,18 @@
 # Source and dependencies
 
-The C# code in src/bridge/Reader and src/bridge/Profile comes from
-[Olk15.Reader](https://github.com/LVM-Mobile/Olk15.Reader/tree/3662235320bcad83283a7efa2efa65d0530da3b75e16dd7a1462ee9e772b6f63),
-commit 3662235320bcad83283a7efa2efa65d0530da3b75e16dd7a1462ee9e772b6f63.
-See [the MIT notice](src/bridge/Reader/LICENSE). The files are compiled into
-the native service. Local adaptations to ProfileRecovery inject a guarded
-file opener and include account and block evidence in the revision.
+The OLK15 adapter references the MIT-licensed
+[Olk15.Reader and Olk15.Profile](https://github.com/LVM-Mobile/Olk15.Reader)
+libraries through a project reference or a pinned local NuGet pair.
+See [the MIT notice](licenses/Olk15.Reader). Both assemblies ship alongside the adapter.
 
 Go module versions and checksums are in go.mod and go.sum. The Docker executable
 uses go-imap, go-message and go-sasl. See the upstream notices in licenses/.
 The native dependencies are declared in src/bridge/Bridge.csproj. MailKit is used
 only by the optional interoperability check.
 
-The separate PST executable uses [Meziantou.Framework.Email 1.0.4](https://www.nuget.org/packages/Meziantou.Framework.Email/1.0.4)
+The separate PST and MSG executables use [Meziantou.Framework.Email 1.0.4](https://www.nuget.org/packages/Meziantou.Framework.Email/1.0.4)
 ([MIT license](https://github.com/meziantou/Meziantou.Framework/blob/d3486b2ca6ebab1345aa8dfe602e216673d3cc46/LICENSE))
-and MimeKit. These dependencies are restored by NuGet.
+and MimeKit. The separate OLM executable uses [OfficeIMO.Email 3.6.2](https://www.nuget.org/packages/OfficeIMO.Email/3.6.2),
+OfficeIMO.Core and OfficeIMO.Rtf under the [MIT notice](licenses/OfficeIMO). These dependencies are restored by NuGet.
+
+Native Outlook test fixtures and their provenance are in tests/NativeOutlook and tests/Olm/Fixtures. The OST reference corpus uses the [pst-extractor MIT notice](licenses/pst-extractor).

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../shared/Archive.Shared.csproj" />
+    <Compile Include="../adapters/olm/*.cs" />
+    <PackageReference Include="OfficeIMO.Email" Version="3.6.2" />
+    <InternalsVisibleTo Include="OlmTests" />
+  </ItemGroup>
+</Project>

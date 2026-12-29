@@ -1,4 +1,4 @@
-"""Create private local credentials and a synthetic OLK15 source on macOS."""
+"""Create private local credentials and a synthetic MIME message on macOS."""
 import hashlib
 import ipaddress
 import os
@@ -14,23 +14,28 @@ from email.policy import SMTP
 os.umask(0o077)
 root = Path(__file__).resolve().parents[2] / ".local"
 pst = len(sys.argv) == 3 and sys.argv[1] == "--pst"
-if pst and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", sys.argv[2]):
-    sys.exit("Invalid PST instance name")
-if pst and os.environ.get("PST_STATE_ROOT"):
-    root = Path(os.environ["PST_STATE_ROOT"])
+msg = len(sys.argv) == 3 and sys.argv[1] == "--msg"
+olm = len(sys.argv) == 3 and sys.argv[1] == "--olm"
+archive = pst or msg or olm
+kind = "olm" if olm else "msg" if msg else "pst"
+state_variable = "OLM_STATE_ROOT" if olm else "MSG_STATE_ROOT" if msg else "PST_STATE_ROOT"
+if archive and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", sys.argv[2]):
+    sys.exit("Invalid archive instance name")
+if archive and os.environ.get(state_variable):
+    root = Path(os.environ[state_variable])
     if not root.is_absolute():
-        sys.exit("PST_STATE_ROOT must be an absolute directory")
+        sys.exit(f"{state_variable} must be an absolute directory")
     # A custom parent may be shared. Only the instance directory is private.
     root.mkdir(exist_ok=True, parents=True)
 else:
     root.mkdir(exist_ok=True)
     root.chmod(0o700)
-live = pst or sys.argv[1:] == ["--live"]
+live = archive or sys.argv[1:] == ["--live"]
 test_data = sys.argv[1:] == ["--test-data"]
 if sys.argv[1:] and not (live or test_data):
-    sys.exit("Usage: python3 -m src.tools.init [--live|--test-data|--pst INSTANCE]")
+    sys.exit("Usage: python3 -m src.tools.init [--live|--test-data|--pst INSTANCE|--msg INSTANCE|--olm INSTANCE]")
 if live:
-    root = root / ("pst-" + sys.argv[2] if pst else "live")
+    root = root / (kind + "-" + sys.argv[2] if archive else "live")
     root.mkdir(exist_ok=True)
     root.chmod(0o700)
 server = root / "server"
@@ -40,7 +45,7 @@ if not password.exists():
     with password.open("x") as out:
         out.write(secrets.token_urlsafe(32) + "\n")
 (server / "digest").write_bytes(hashlib.sha256(password.read_bytes().strip()).digest())
-lan = None if pst else os.environ.get("OLK15_LAN_IP" if live else "OLK15_DEMO_LAN_IP")
+lan = None if archive else os.environ.get("OLK15_LAN_IP" if live else "OLK15_DEMO_LAN_IP")
 extra = ""
 if lan:
     ip = ipaddress.IPv4Address(lan)
@@ -109,15 +114,15 @@ extendedKeyUsage = clientAuth
     (server / "reader.pem").write_bytes((root / "reader.pem").read_bytes())
     (server / "reader.pem").chmod(0o644)
     if live:
-        location = root if pst else Path(".local/live")
+        location = root if archive else Path(".local/live")
         print(f"IMAPS account archive initialized. Password file: {location / 'password'}")
         sys.exit(0)
 
 source = root / "source"
 source.mkdir(exist_ok=True)
 source.chmod(0o755)
-fixture = source / "demo.olk15MsgSource"
-if not fixture.exists() or not (server / "fixture.sha256").exists():
+fixture = source / "demo.eml"
+if not fixture.exists() or not (server / "mime.sha256").exists():
     msg = EmailMessage(policy=SMTP)
     msg["From"] = "reader@example.invalid"
     msg["To"] = "archive@example.invalid"
@@ -127,13 +132,9 @@ if not fixture.exists() or not (server / "fixture.sha256").exists():
     msg.set_content("Synthetic IMAP test.")
     msg.add_attachment(b"OLK15\x00\xff", maintype="application", subtype="octet-stream", filename="test.bin")
     msg.set_boundary("olk15-smoke")
-    header = bytearray(40)
-    header[:8] = bytes.fromhex("d00d0000017f0000")
-    header[8], header[12] = 2, 3
-    header[32:36] = b"crSM"
-    fixture.write_bytes(header + msg.as_bytes())
+    fixture.write_bytes(msg.as_bytes())
     fixture.chmod(0o644)
-    pin = server / "fixture.sha256"
+    pin = server / "mime.sha256"
     pin.write_bytes(hashlib.sha256(fixture.read_bytes()).digest())
     pin.chmod(0o644)
 print("Local account archive initialized. Password file: .local/password")

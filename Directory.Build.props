@@ -1,0 +1,6 @@
+<Project>
+  <!-- All projects that transitively reference Bridge must see the same local feed. -->
+  <PropertyGroup Condition="'$(Olk15PackageDir)' != ''">
+    <RestoreAdditionalProjectSources>$(RestoreAdditionalProjectSources);$(Olk15PackageDir)</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+</Project>

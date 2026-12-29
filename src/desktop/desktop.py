@@ -65,6 +65,9 @@ def settings(container):
             or Path(mounts[0]["Source"]) != project / ".local/live/server"):
         sys.exit("Only mount this project's .local/live/server at /config.")
     env = dict(pair.split("=", 1) for pair in config["Env"])
+    for key in ("PROFILE_ROOT", "ACCOUNT_ID", "RECONSTRUCT"):
+        if "ARCHIVE_" + key in env:
+            env["OLK15_" + key] = env["ARCHIVE_" + key]
     return info["Id"], env, info["State"]["StartedAt"]
 
 

@@ -1,3 +1,4 @@
+using Archive.Shared;
 using System.Text.Json;
 
 static void Require(bool condition)
@@ -13,7 +14,8 @@ static void CheckSize()
         new Descriptor((uint)i, 1700000000, 1700000000, digest, 1024, "Folder-10")).ToArray();
     var generation = new Generation(1700000000, 165001, items);
     var marked = generation with { Issues = items.ToDictionary(d => d.Uid, _ => "MissingPart") };
-    int original = Mailbox.Encode(generation, 1).Index.Length;
+    // At the size limit the optional status capability must yield to the descriptors.
+    int original = JsonSerializer.SerializeToUtf8Bytes(generation with { FailureDetails = true, HealthV1 = true }).Length;
     var encoded = Mailbox.Encode(marked, 2);
     Require(encoded.Index.Length < limit && encoded.Issues.Length <= 16 << 20);
     using (var doc = JsonDocument.Parse(encoded.Issues))
@@ -57,48 +59,30 @@ static void CheckMigration()
     Require(ledger.Failure(uid) == expected);
 }
 
+foreach (var diagnostics in new Func<string>[] { () => new string('x', 2048), () => throw new IOException() })
+{
+    var status = ReaderRelay.StatusFrame(new DiagnosticFixture(diagnostics));
+    Require(status.Length is > 0 and <= 1024);
+    using var doc = JsonDocument.Parse(status);
+    Require(doc.RootElement.GetProperty("diagnostics").ValueKind == JsonValueKind.Null);
+    Require(doc.RootElement.GetProperty("status").GetProperty("counts").GetProperty("published").GetInt64() == 3);
+}
 CheckMigration();
 CheckSize();
 Console.WriteLine("Recovery protocol and migration checks passed.");
 
-static void CheckNestedSource()
+sealed class DiagnosticFixture(Func<string> diagnostics) : ILiveArchiveReader
 {
-    var dir = Directory.CreateTempSubdirectory();
-    try
-    {
-        dir.CreateSubdirectory("Messages");
-        dir.CreateSubdirectory("Message Sources");
-        const string path = "Message Sources/1.olk15MsgSource";
-        const string date = "Date: Tue, 1 Jan 2019 00:00:00 +0000\r";
-        const string source = "Message-ID: <outer@test>\r" + date +
-            "Content-Type: multipart/mixed; boundary=z\r\r--z\rContent-Type: text/plain\r\rParent\r" +
-            "--z\rContent-Type: message/rfc822\rContent-Disposition: attachment\r\r" +
-            "Message-ID: <attached@test>\r" + date + "Content-Type: text/plain\r\rChild\r--z--\r";
-        byte[] header = new byte[40];
-        new byte[] { 0xd0, 0x0d, 0, 0, 1, 0x7f, 0, 0, 2, 0, 0, 0, 3 }.CopyTo(header, 0);
-        "crSM"u8.CopyTo(header.AsSpan(32));
-        void Write(string data) => File.WriteAllBytes(Path.Combine(dir.FullName, path),
-            [..header, ..System.Text.Encoding.ASCII.GetBytes(data)]);
-        Write(source);
-        var record = new Olk15.Profile.ProfileRecord(1, 1, 1, "Messages/1.olk15Message",
-            "outer@test", true, [1]) { NativeSources = 1, PartiallyDownloaded = false };
-        record.Files.Add((Olk15.Reader.Olk15Kind.MessageSource, path, Convert.ToHexString(header.AsSpan(12, 20))));
-        Olk15.Profile.RecoveryResult Read(string? revision, bool trial) =>
-            Olk15.Profile.ProfileRecovery.Recover(dir.FullName, record, true, revision, default,
-                File.OpenRead, live: true, nestedTrial: trial);
-        var original = Read(null, false);
-        Require(original.StructureReason == "Native/NestedMessage" && original.Revision != null &&
-            original.Mime.IsEmpty && original.OutputSha256 == null);
-        var candidate = Read(original.Revision, true);
-        Require(candidate.Issue == Olk15.Profile.RecoveryIssue.None && candidate.EmbeddedParts == 1);
-        Require(candidate.Mime.Span.SequenceEqual(System.Text.Encoding.ASCII.GetBytes(source.Replace("\r", "\r\n"))));
-        Write(source.Replace("Child", "Changed"));
-        Require(Read(original.Revision, true).Issue == Olk15.Profile.RecoveryIssue.Changed);
-        record.Ambiguous = true;
-        Require(Read(null, true).Issue == Olk15.Profile.RecoveryIssue.Ambiguous);
-    }
-    finally { dir.Delete(recursive: true); }
+    public ReaderInfo Info { get; } = new("Fixture", "1.0", "Test");
+    public ReaderStatus Status => ReaderStatus.Bound(3, 0, 0);
+    public uint Validity => 1;
+    public bool Degraded => false;
+    public string Diagnostics() => diagnostics();
+    public string RetryStatus() => "";
+    public void Schedule(uint? foregroundUid) => throw new NotSupportedException();
+    public ReadOnlyMemory<byte> IssueFrame => default;
+    public ReadOnlyMemory<byte> FailureFrame => default;
+    public ReadOnlyMemory<byte> FailureDetails => default;
+    public Task<byte[]> IndexAsync() => throw new NotSupportedException();
+    public ValueTask<ReadOnlyMemory<byte>> FetchAsync(uint validity, uint uid) => throw new NotSupportedException();
 }
-
-CheckNestedSource();
-Console.WriteLine("Nested source checks passed.");

@@ -97,6 +97,88 @@ def bridge(root, interrupt=False, binary=None):
                     print(line)
 
 
+def test_pending_remount():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        copy_project_files(root, "src/tools/init.py")
+        subprocess.run([sys.executable, "-m", "src.tools.init", "--live"], cwd=root, check=True)
+        with closing(sqlite3.connect(root / "Outlook.sqlite")) as db:
+            populate(root, db)
+            with bridge(root) as (_, original):
+                validity = original["Validity"]
+            with closing(sqlite3.connect(root / "ledger.sqlite")) as meta:
+                # Simulate the prior mount in the fixture ledger only.
+                uids = dict(meta.execute("SELECT record,uid FROM items WHERE active=1"))
+                for record in (1, 20, 21):
+                    uid = uids[record]
+                    raw, = meta.execute("SELECT evidence FROM verification WHERE uid=?", (uid,)).fetchone()
+                    evidence = json.loads(raw)
+                    assert evidence["Files"]
+                    for stamp in evidence["Files"]:
+                        stamp["Device"] += 1
+                    if record == 21:
+                        evidence["Files"][0]["Inode"] += 1
+                    raw = json.dumps(evidence, separators=(",", ":"))
+                    revision = "pending/" + hashlib.sha256(raw.encode()).hexdigest().upper()
+                    meta.execute("UPDATE verification SET evidence=? WHERE uid=?", (raw, uid))
+                    meta.execute("UPDATE items SET revision=? WHERE uid=?", (revision, uid))
+                meta.commit()
+                with bridge(root) as (conn, restored):
+                    assert restored["Validity"] == validity and restored["Next"] == original["Next"]
+                    # Launch a refresh for the replaced inode. While the batch is
+                    # pending, bind the other records on the current mount.
+                    assert not request(conn, validity, uids[21])
+                    assert request(conn, 0, 2) == b"\x82"
+                    for record in (1, 20):
+                        uid = uids[record]
+                        body = request(conn, validity, uid)
+                        assert body
+                        digest, raw = meta.execute("SELECT digest,evidence FROM items JOIN verification USING(uid) WHERE uid=?", (uid,)).fetchone()
+                        assert digest == hashlib.sha256(body).hexdigest().upper()
+                        assert all(f["Device"] == root.stat().st_dev for f in json.loads(raw)["Files"])
+                    assert not request(conn, validity, uids[21])
+                    assert meta.execute("SELECT digest FROM items WHERE uid=?", (uids[21],)).fetchone() == ("",)
+                    deadline = time.monotonic() + 15
+                    while meta.execute("SELECT active FROM items WHERE uid=?", (uids[21],)).fetchone() == (1,):
+                        assert time.monotonic() < deadline
+                        request(conn, 0, 2)
+                        time.sleep(.1)
+                    for record in (1, 20):
+                        assert request(conn, validity, uids[record])
+
+
+def test_changed_during_refresh():
+    # A second stale fetch happens after the first refresh has captured its
+    # invalidation set. Only an index request or heartbeat can publish it.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        copy_project_files(root, "src/tools/init.py")
+        subprocess.run([sys.executable, "-m", "src.tools.init", "--live"], cwd=root, check=True)
+        with closing(sqlite3.connect(root / "Outlook.sqlite")) as db:
+            populate(root, db)
+            with bridge(root) as (conn, initial), closing(sqlite3.connect(root / "ledger.sqlite")) as meta:
+                validity = initial["Validity"]
+                def active():
+                    return dict(meta.execute("SELECT record,uid FROM items WHERE active=1"))
+                before = active()
+                for record in (20, 21):
+                    path = root / f"Messages/{record}.olk15Message"
+                    stamp = path.stat().st_mtime - 60
+                    os.utime(path, (stamp, stamp))
+                    assert not request(conn, validity, before[record])
+                    if record == 20:
+                        assert request(conn, 0, 2) == b"\x82"
+                deadline = time.monotonic() + 10
+                while active()[21] == before[21]:
+                    assert time.monotonic() < deadline, "late invalidation lost"
+                    request(conn, 0, 2)
+                    time.sleep(.1)
+                after = active()
+                assert {k for k in before if before[k] != after[k]} == {20, 21}
+                assert not request(conn, validity, before[21])
+                assert request(conn, validity, after[21])
+
+
 def test_recent_before_backfill():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -261,6 +343,8 @@ if __name__ == "__main__":
     if not __debug__:
         sys.exit("Run without Python optimization")
     if len(sys.argv) == 1:
+        test_pending_remount()
+        test_changed_during_refresh()
         test_recent_before_backfill()
     for size in ([1000, 10000, 100000] if sys.argv[1:] == ["--scale"] else [0]):
         run(size)

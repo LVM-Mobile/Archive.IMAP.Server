@@ -64,9 +64,10 @@ func main() {
 		relay()
 		return
 	}
+	requireReadOnly()
 	username := "archive"
-	if value, set := os.LookupEnv("OLK15_READ_ONLY"); set && value != "true" {
-		log.Fatal("OLK15_READ_ONLY must be true")
+	if name, set := os.LookupEnv("ARCHIVE_USERNAME"); set {
+		username = validUsername("ARCHIVE_USERNAME", name)
 	}
 	cert, err := tls.LoadX509KeyPair("/config/cert.pem", "/config/key.pem")
 	if err != nil {
@@ -87,18 +88,16 @@ func main() {
 		if err := reader.listen(cert, address); err != nil {
 			log.Fatal("Reader channel unavailable")
 		}
-		if os.Args[1] == "desktop" {
-			if err := listenReaderStatus(reader); err != nil {
-				log.Fatal("Reader readiness listener unavailable")
-			}
+		if err := listenReaderStatus(reader, os.Args[1] == "desktop"); err != nil {
+			log.Fatal("Reader readiness listener unavailable")
 		}
 		src = reader
 	} else if len(os.Args) == 1 {
-		pin := read("/config/fixture.sha256")
+		pin := read("/config/mime.sha256")
 		if len(pin) != 32 {
 			log.Fatal("Invalid fixture pin")
 		}
-		sample := fixtureSource{"/source/demo.olk15MsgSource", [32]byte(pin)}
+		sample := fixtureSource{"/source/demo.eml", [32]byte(pin)}
 		if _, err := sample.Read(); err != nil {
 			log.Fatal(stale)
 		}

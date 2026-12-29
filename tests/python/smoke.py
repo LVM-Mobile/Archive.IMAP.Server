@@ -38,8 +38,8 @@ with connect() as client:
     status, data = client.uid("FETCH", uid, "(BODY.PEEK[])")
     check(status == "OK", "Fetch failed")
     raw = data[0][1]
-    fixture = root / "source/demo.olk15MsgSource"
-    check(raw == fixture.read_bytes()[40:], "MIME mismatch")
+    fixture = root / "source/demo.eml"
+    check(raw == fixture.read_bytes(), "MIME mismatch")
     message = email.message_from_bytes(raw, policy=default)
     check(next(message.iter_attachments()).get_payload(decode=True) == b"OLK15\x00\xff", "Attachment mismatch")
     check(client.uid("FETCH", uid, "(BODY.PEEK[]<0.24>)")[1][0][1] == raw[:24], "Partial fetch mismatch")
@@ -47,17 +47,17 @@ with connect() as client:
     # Change one byte of our generated fixture while the same UID is selected.
     # The server must read again and reject the changed revision before a literal.
     with fixture.open("r+b") as synthetic:
-        synthetic.seek(40)
+        synthetic.seek(0)
         first = synthetic.read(1)
         try:
-            synthetic.seek(40)
+            synthetic.seek(0)
             synthetic.write(bytes([first[0] ^ 1]))
             synthetic.flush()
             status, data = client.uid("FETCH", uid, "(BODY.PEEK[])")
             check(status == "NO" and not any(isinstance(v, tuple) for v in data),
                   "Changed source returned data for a stale UID")
         finally:
-            synthetic.seek(40)
+            synthetic.seek(0)
             synthetic.write(first)
     check(client.uid("FETCH", uid, "(BODY.PEEK[])")[1][0][1] == raw, "Fixture restore failed")
     try:

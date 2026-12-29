@@ -68,13 +68,26 @@ docker exec olk15.imap.server /imap retry-status --json
 docker exec olk15.imap.server /imap recovery-status --json
 ```
 
-The response contains `version`, `state` and `counters` within 1,024 bytes.
-Counters include the plain retry fields, a process-local generation number,
-`validation_age_seconds` and a numeric `degraded` flag. The generation number
-resets on reader restart and is independent of UIDVALIDITY. A busy or old
-bridge can return null counters. The command exits nonzero when counters
-are unavailable or the reader is unhealthy. The existing plain commands
-remain available.
+The JSON response fits in 1,024 bytes including its newline. It retains
+`version`, `state` and nullable `counters`. Once an index advertises
+`StatusV1` on this connection, request (0,8) supplies `info` and `status`.
+Snapshot readers can report ready with null retry counters. Oversized or
+invalid retry diagnostics can also leave counters null. Older readers use
+request (0,5) and need valid counters to report ready through this command.
+
+With a negotiated reader, the server checks for a new snapshot every five
+seconds. An idle relay supplies a fresh sample on request. During a busy
+FETCH the response includes the last sample with `cached: true` and
+`sample_age_seconds`. Counters and progress describe that sample. The
+top-level state always uses current health and may differ from the sample.
+Cached data cannot extend readiness. Disconnecting or replacing the reader
+discards the sample. Before the first sample, a busy relay can still return
+null counters and no status.
+
+Live counters include the plain retry fields, a process-local generation,
+`validation_age_seconds` and numeric `degraded`. Generation resets on
+reader restart and is independent of UIDVALIDITY. The command exits
+nonzero if readiness cannot be established. Plain commands remain available.
 
 The protocol keeps the original ready reply 0x82 and uses 0x83 for degraded
 health. Request (0,5) returns aggregate counters. A new index advertises
@@ -84,6 +97,20 @@ The bridge sends them every two seconds while awaiting a long read.
 The proxy keeps the original 90-second deadline. Negotiation resets on each
 connection. Older peers receive no progress words and long reads can
 therefore outlast the health sample.
+
+## File changes during a refresh
+
+The OLK15 reader compares file stamps for pending mail before reading it.
+For a first read after a volume remount, Olk15.Profile can revalidate a
+device-only change against the captured catalog and all direct dependencies.
+A successful read binds the digest and fresh evidence under the same UID.
+Missing files, mixed devices or another stamp change still invalidate the
+old pending view. Verified messages always require the original digest and
+length. A `Changed` result alone cannot establish that the bytes changed. Each refresh
+clears only the invalidations it captured before it started. Changes detected
+during preparation stay queued for the next pass. After revalidation a changed
+pending revision can receive a new UID. A selected session keeps its original
+bindings and must reselect to see newly published UIDs.
 
 ## Finding a specific failure
 

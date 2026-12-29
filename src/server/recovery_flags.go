@@ -14,14 +14,15 @@ type recoveryMarker struct {
 	atomic.Pointer[string]
 }
 
-const recoveryError imap.Flag = "$Olk15Error"
+const keywordPrefix = "$Archive"
+const recoveryError imap.Flag = keywordPrefix + "Error"
 
 // Only advertise names from the local protocol vocabulary.
 var recoveryKeywords = func() []imap.Flag {
-	flags := []imap.Flag{recoveryError}
+	flags := []imap.Flag{recoveryError, legacyKeywordPrefix + "Error"}
 	for issue := range recoveryReasons {
 		if issue != "Busy" && issue != "Recovering" {
-			flags = append(flags, imap.Flag("$Olk15"+issue))
+			flags = append(flags, imap.Flag(keywordPrefix+issue), imap.Flag(legacyKeywordPrefix+issue))
 		}
 	}
 	sort.Slice(flags, func(i, j int) bool { return flags[i] < flags[j] })
@@ -49,11 +50,12 @@ func (m item) flags() []imap.Flag {
 	if issue == nil {
 		return nil
 	}
-	keyword := imap.Flag("$Olk15" + *issue)
+	keyword := imap.Flag(keywordPrefix + *issue)
+	legacy := imap.Flag(legacyKeywordPrefix + *issue)
 	if *issue == "Changed" || *issue == "Discovery" {
-		return []imap.Flag{keyword}
+		return []imap.Flag{keyword, legacy}
 	}
-	return []imap.Flag{recoveryError, keyword}
+	return []imap.Flag{recoveryError, keyword, legacyKeywordPrefix + "Error", legacy}
 }
 
 func (m item) matchesFlags(c *imap.SearchCriteria) bool {

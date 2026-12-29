@@ -7,9 +7,10 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../shared/Archive.Shared.csproj" />
+    <Compile Include="../adapters/pst/*.cs" />
     <PackageReference Include="Meziantou.Framework.Email" Version="1.0.4" />
     <PackageReference Include="MimeKit" Version="4.17.0" />
-    <Compile Include="../bridge/ReaderProtocol.cs;../bridge/ReaderRelay.cs" />
     <InternalsVisibleTo Include="PstTests" />
   </ItemGroup>
 </Project>

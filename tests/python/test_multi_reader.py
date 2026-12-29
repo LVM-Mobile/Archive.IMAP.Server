@@ -1,6 +1,7 @@
 """Run isolated OLK15 and PST deployments without shared ports or state."""
 import contextlib
 import imaplib
+import json
 import os
 from pathlib import Path
 import re
@@ -157,6 +158,17 @@ def run():
                 olk_before = payload(olk_client, olk_uid)
                 pst_before = payload(pst_client, pst_uid)
                 assert olk_before != pst_before
+                for container, expected in [(olk_container, "OLK15"), (pst_container, "PST-OST")]:
+                    raw = docker("exec", container, "/imap", "reader-status", "--json")
+                    sample = json.loads(raw)
+                    assert len(raw) < 1024 and sample["info"]["format"] == expected
+                    assert sample["state"] == "ready" and sample["status"]["generation"] > 0
+                    counts = sample["status"]["counts"]
+                    assert 0 < counts["verified"] <= counts["published"]
+                    if expected == "OLK15":
+                        assert sample["counters"]["generation"] == sample["status"]["generation"]
+                    else:
+                        assert counts["published"] == counts["verified"] and sample["counters"] is None
 
                 stop(pst_process)
                 assert payload(olk_client, olk_uid) == olk_before

@@ -1,3 +1,4 @@
+using Archive.Shared;
 using Olk15.Profile;
 
 if (args is ["--rollback-retries", var database, var previous, var backup])
@@ -20,13 +21,13 @@ if (args is ["--inventory-test-data" or "--inventory-nested-test-data" or "--inv
 
 if (OperatingSystem.IsMacOS() && args is ["--check-test-recovery"])
 {
-    TestInventory.CheckRecovery();
+    FixtureInventory.CheckRecovery(TestMailbox.Catalog);
     return 0;
 }
 
 if (OperatingSystem.IsMacOS() && args is ["--audit-test-data"])
 {
-    TestInventory.Run();
+    FixtureInventory.Run(TestMailbox.Catalog);
     return 0;
 }
 
@@ -57,7 +58,8 @@ try
     using var ledger = new Ledger(ledgerPath, $"{catalog}\n{account}", args is ["--test-data-check"]);
     if (!test) ledger.InitRetries();
     int retired = test ? ledger.RetiredCount() : 0;
-    IMailbox mailbox = test ? new TestMailbox(ledger) : new Mailbox(catalog, account, args.Length >= 3, ledger, args.Length == 4);
+    using var live = test ? null : new Mailbox(catalog, account, args.Length >= 3, ledger, args.Length == 4);
+    IArchiveReader mailbox = live is null ? new TestMailbox(ledger) : live;
     await mailbox.IndexAsync();
     if (args is ["--test-data-check"])
     {

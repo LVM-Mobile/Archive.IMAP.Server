@@ -1,0 +1,148 @@
+[
+  {
+    "subject": "Get started with OneDrive",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "htmlLength": 0,
+    "htmlSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "attachments": []
+  },
+  {
+    "subject": "Welcome to your new Outlook.com account",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "htmlLength": 0,
+    "htmlSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "attachments": [
+      {
+        "name": "colors.png",
+        "length": 5306,
+        "sha256": "f7c84a9569ffec90c4f96ff2158d8f5061c2b827e0bbe4fd5ac5fff43357e528"
+      },
+      {
+        "name": "colors-top.png",
+        "length": 4130,
+        "sha256": "456a4ef033a40b9e2f6eded03f94e8b0cb70849b6dd3a3c9cf66c8f1835ff010"
+      },
+      {
+        "name": "devices.png",
+        "length": 94183,
+        "sha256": "962637a8fe3c1e6691d17b8e769cd8956a0604cbd9d7d39f54b73a33bfbd14b9"
+      },
+      {
+        "name": "feature-attachments.png",
+        "length": 7586,
+        "sha256": "f9d66e057be68c7f8d41f13cfff1f18e48a37ca2dd337ebd52a1b63f6ee6e9e1"
+      },
+      {
+        "name": "feature-calendars.png",
+        "length": 6419,
+        "sha256": "d06c6d3c3e7238e1b0d6e24ca7675a82dfb8bf8cf8ee72e2a95cd553cb0e8a07"
+      },
+      {
+        "name": "feature-integrations.png",
+        "length": 8252,
+        "sha256": "65f59f56b99ee25cd68579971be408bc98b5ca96a449b4b486436f90e63973a8"
+      },
+      {
+        "name": "feature-office.png",
+        "length": 12226,
+        "sha256": "d17ad62c5986b19a929c28bf3c049217aedcbd0d949a05a5222dcbe2fac7f1ce"
+      },
+      {
+        "name": "landing-appstore.png",
+        "length": 2395,
+        "sha256": "f73499dee6ac3206490e0031b57fac6f7b1788014ea66f4513f07a49abc8af50"
+      },
+      {
+        "name": "landing-playstore.png",
+        "length": 3383,
+        "sha256": "7df23e0a51c3c74aca231458aba29b680717a7ec43dbf7a4bce924de6cf03b76"
+      },
+      {
+        "name": "landing-winstore.png",
+        "length": 4498,
+        "sha256": "74b7b9c5b36f502f2c5a2e75283a936d370a1befc2f36b531958d07e50a3aeba"
+      },
+      {
+        "name": "microsoft-logo.png",
+        "length": 2446,
+        "sha256": "a4e3abc6bf3ee4596151abb8d336f883860703e8ea297eb77181189a36813626"
+      }
+    ]
+  },
+  {
+    "subject": "test, no attachment",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "htmlLength": 0,
+    "htmlSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "attachments": []
+  },
+  {
+    "subject": "text file attachment",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "htmlLength": 0,
+    "htmlSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "attachments": [
+      {
+        "name": "text.txt",
+        "length": 18,
+        "sha256": "479b060322517dbb30f0f10b68bf785d48bb8825276cabde82d54ed773cbcb50"
+      }
+    ]
+  },
+  {
+    "subject": "jpg attachment",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "htmlLength": 0,
+    "htmlSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "attachments": [
+      {
+        "name": "primoz-roglic-of-slovenia-and-team-jumbo-visma-red-leader-news-photo-1628610563.jpg",
+        "length": 79653,
+        "sha256": "755560d196b67580846cec91fe4188cb82df0f8ce9913eca450134b8f7989810"
+      }
+    ]
+  },
+  {
+    "subject": "pdf attachment",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "htmlLength": 0,
+    "htmlSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "attachments": [
+      {
+        "name": "Clinometer Usage.pdf",
+        "length": 87069,
+        "sha256": "36a917a48e7b93f5226a082529e6c3ec663f083d4f9387551303d82379e2e445"
+      }
+    ]
+  },
+  {
+    "subject": "text, jpg, pdf attachments",
+    "bodyLength": 0,
+    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "htmlLength": 0,
+    "htmlSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "attachments": [
+      {
+        "name": "Clinometer Usage.pdf",
+        "length": 87069,
+        "sha256": "36a917a48e7b93f5226a082529e6c3ec663f083d4f9387551303d82379e2e445"
+      },
+      {
+        "name": "primoz-roglic-of-slovenia-and-team-jumbo-visma-red-leader-news-photo-1628610563.jpg",
+        "length": 79653,
+        "sha256": "755560d196b67580846cec91fe4188cb82df0f8ce9913eca450134b8f7989810"
+      },
+      {
+        "name": "text.txt",
+        "length": 18,
+        "sha256": "479b060322517dbb30f0f10b68bf785d48bb8825276cabde82d54ed773cbcb50"
+      }
+    ]
+  }
+]

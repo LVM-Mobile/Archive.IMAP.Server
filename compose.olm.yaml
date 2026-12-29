@@ -1,0 +1,25 @@
+name: olm-${OLM_INSTANCE:?Set OLM_INSTANCE}
+services:
+  imap:
+    build: .
+    command: ["bridge"]
+    ports:
+      - "127.0.0.1:${OLM_IMAP_PORT:-59993}:19993"
+      - "127.0.0.1:${OLM_RELAY_PORT:-59994}:19994"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    pids_limit: 64
+    volumes:
+      - type: bind
+        source: "${OLM_STATE_ROOT:-./.local}/olm-${OLM_INSTANCE}/server"
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "/imap", "health"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
